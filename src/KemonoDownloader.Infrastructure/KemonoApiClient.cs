@@ -43,28 +43,26 @@ public sealed class KemonoApiClient(INetworkClientProvider clientProvider, ISett
                 timeoutSource.CancelAfter(TimeSpan.FromSeconds(settingsStore.Current.RequestTimeoutSeconds));
                 using var response = await clientProvider.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutSource.Token);
                 var statusCode = (int)response.StatusCode;
-                if (response.StatusCode == HttpStatusCode.TooManyRequests)
-                {
-                    RateLimited?.Invoke();
-                    if (attempt < retries) await Task.Delay(GetBackoff(attempt + 1), cancellationToken);
-                    continue;
-                }
-
+                if (response.StatusCode == HttpStatusCode.TooManyRequests) RateLimited?.Invoke();
                 if (response.IsSuccessStatusCode)
                 {
-                    RequestSucceeded?.Invoke();
                     if (!deserialize) return new ApiResult<T>(statusCode, default);
-                    await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-                    var result = await JsonSerializer.DeserializeAsync<T>(stream, JsonDefaults.Options, cancellationToken);
+                    await using var stream = await response.Content.ReadAsStreamAsync(timeoutSource.Token);
+                    var result = await JsonSerializer.DeserializeAsync<T>(stream, JsonDefaults.Options, timeoutSource.Token);
+                    if (result is not null) RequestSucceeded?.Invoke();
                     return new ApiResult<T>(statusCode, result);
                 }
-                return new ApiResult<T>(statusCode, default);
+                if (attempt == retries || !Transient(response.StatusCode)) return new ApiResult<T>(statusCode, default);
+                var delay = RetryDelay(response, attempt);
+                response.Dispose();
+                await Task.Delay(delay, cancellationToken);
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && attempt < retries)
+            catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
             {
+                if (attempt == retries) throw new IOException("API 请求超时。", e);
                 await Task.Delay(GetBackoff(attempt), cancellationToken);
             }
-            catch (HttpRequestException) when (attempt < retries)
+            catch (Exception e) when (attempt < retries && e is HttpRequestException or IOException)
             {
                 await Task.Delay(GetBackoff(attempt), cancellationToken);
             }
@@ -72,9 +70,18 @@ public sealed class KemonoApiClient(INetworkClientProvider clientProvider, ISett
         return new ApiResult<T>(0, default);
     }
 
+    internal static bool Transient(HttpStatusCode status) => status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests || (int)status >= 500;
+
+    internal static TimeSpan RetryDelay(HttpResponseMessage response, int attempt)
+    {
+        var retry = response.Headers.RetryAfter;
+        var delay = retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow) ?? GetBackoff(attempt);
+        return TimeSpan.FromSeconds(Math.Clamp(delay.TotalSeconds, 0, 120));
+    }
+
     internal static TimeSpan GetBackoff(int attempt, double randomFactor = -1)
     {
         if (randomFactor < 0) randomFactor = 0.5 + Random.Shared.NextDouble();
-        return TimeSpan.FromMilliseconds(1000 * Math.Pow(2, attempt - 1) * randomFactor);
+        return TimeSpan.FromMilliseconds(Math.Min(30000, 1000 * Math.Pow(2, attempt - 1) * randomFactor));
     }
 }

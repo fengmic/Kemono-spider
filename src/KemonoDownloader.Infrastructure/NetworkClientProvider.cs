@@ -8,19 +8,50 @@ public sealed class NetworkClientProvider(ISettingsStore settingsStore) : INetwo
 {
     private HttpClient? _client;
 
-    public HttpClient Client => _client ??= CreateClient();
+    private readonly object _gate = new();
+
+    public HttpClient Client
+    {
+        get { lock (_gate) return _client ??= CreateClient(); }
+    }
 
     public void Rebuild()
     {
-        var oldClient = _client;
-        _client = CreateClient();
+        HttpClient? oldClient;
+        lock (_gate)
+        {
+            oldClient = _client;
+            _client = CreateClient();
+        }
         oldClient?.Dispose();
     }
 
     public void Dispose()
     {
-        _client?.Dispose();
-        _client = null;
+        lock (_gate)
+        {
+            _client?.Dispose();
+            _client = null;
+        }
+    }
+
+    private sealed class RedirectHandler(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var domain = request.Headers.Referrer?.Host ?? request.RequestUri!.Host;
+            for (var hop = 0; ; hop++)
+            {
+                var response = await base.SendAsync(request, token);
+                if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308) || response.Headers.Location is not { } location)
+                    return response;
+                response.Dispose();
+                if (hop >= 5) throw new HttpRequestException("重定向次数过多。");
+                var next = new Uri(request.RequestUri!, location);
+                KemonoRules.ValidateSource(next, domain);
+                request.RequestUri = next;
+            }
+        }
     }
 
     private HttpClient CreateClient()
@@ -29,7 +60,7 @@ public sealed class NetworkClientProvider(ISettingsStore settingsStore) : INetwo
         var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
-            AllowAutoRedirect = true,
+            AllowAutoRedirect = false,
             CookieContainer = new CookieContainer(),
             UseCookies = true,
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
@@ -51,7 +82,7 @@ public sealed class NetworkClientProvider(ISettingsStore settingsStore) : INetwo
             handler.ConnectCallback = socks.ConnectAsync;
         }
 
-        var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new HttpClient(new RedirectHandler(handler)) { Timeout = Timeout.InfiniteTimeSpan };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
         client.DefaultRequestHeaders.AcceptLanguage.Add(new StringWithQualityHeaderValue("zh-CN"));
         client.DefaultRequestHeaders.AcceptLanguage.Add(new StringWithQualityHeaderValue("zh", 0.9));

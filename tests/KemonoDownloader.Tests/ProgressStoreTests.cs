@@ -7,7 +7,7 @@ namespace KemonoDownloader.Tests;
 public sealed class ProgressStoreTests
 {
     [Fact]
-    public async Task SaveAndLoad_RoundTripsSchemaVersionTwo()
+    public async Task SaveAndLoad_RoundTripsCurrentSchema()
     {
         using var directory = new TemporaryDirectory();
         Directory.CreateDirectory(directory.Path);

@@ -7,6 +7,7 @@ namespace KemonoDownloader.Infrastructure;
 public sealed class SettingsStore : ISettingsStore
 {
     private readonly string _settingsPath;
+    private readonly SemaphoreSlim _writes = new(1, 1);
 
     public SettingsStore(string? appDataPath = null)
     {
@@ -53,14 +54,13 @@ public sealed class SettingsStore : ISettingsStore
             Domains = KemonoRules.NormalizeDomains(settings.Domains.Append(domain))
         };
         KemonoRules.Validate(settings);
-        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-        var temporaryPath = $"{_settingsPath}.tmp";
-        await using (var stream = File.Create(temporaryPath))
+        await _writes.WaitAsync(cancellationToken);
+        try
         {
-            await JsonSerializer.SerializeAsync(stream, PersistedSettings.FromSettings(settings), JsonDefaults.Options, cancellationToken);
+            await ArchivePath.SaveAsync(_settingsPath, PersistedSettings.FromSettings(settings), cancellationToken);
+            Current = settings;
         }
-        File.Move(temporaryPath, _settingsPath, true);
-        Current = settings;
+        finally { _writes.Release(); }
     }
 
     public async Task ResetAsync(CancellationToken cancellationToken = default) => await SaveAsync(new AppSettings(), cancellationToken);
@@ -105,6 +105,8 @@ public sealed class SettingsStore : ISettingsStore
         public AppSettings ToSettings()
         {
             var domain = KemonoRules.NormalizeDomain(Domain) is { Length: > 0 } value ? value : KemonoRules.DefaultDomain;
+            if (Domains is null || Workspace is null || Proxy is null)
+                throw new JsonException("设置内容不完整。");
             var legacy = SettingsVersion < AppSettings.CurrentSettingsVersion;
             return new AppSettings
             {

@@ -24,6 +24,14 @@ namespace KemonoDownloader.Wpf.Helpers;
 /// </summary>
 public static class Motion
 {
+    public static void FadeIn(UIElement element)
+    {
+        if (!AnimationsEnabled) return;
+        element.BeginAnimation(UIElement.OpacityProperty,
+            new System.Windows.Media.Animation.DoubleAnimation(0.25, 1, TimeSpan.FromMilliseconds(145))
+            { FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop });
+    }
+
     private const string ButtonBorderName = "ButtonBorder";
     private const string AccentBrushKey = "AccentBrush";
     private const double RippleDurationMilliseconds = 260;

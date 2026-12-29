@@ -25,14 +25,14 @@ internal sealed class Socks5Proxy(ProxySettings settings)
         }
     }
 
-    private async Task NegotiateAsync(Stream stream, DnsEndPoint target, CancellationToken cancellationToken)
+    internal async Task NegotiateAsync(Stream stream, DnsEndPoint target, CancellationToken cancellationToken)
     {
         var useCredentials = !string.IsNullOrEmpty(settings.Username);
         var methods = useCredentials ? new byte[] { 0x05, 0x02, 0x00, 0x02 } : new byte[] { 0x05, 0x01, 0x00 };
         await stream.WriteAsync(methods, cancellationToken);
         var selection = new byte[2];
         await ReadExactlyAsync(stream, selection, cancellationToken);
-        if (selection[0] != 0x05 || selection[1] == 0xFF) throw new IOException("SOCKS5 代理没有可用的认证方式。");
+        if (selection[0] != 0x05 || (selection[1] != 0 && !(selection[1] == 2 && useCredentials))) throw new IOException("SOCKS5 代理没有可用的认证方式。");
         if (selection[1] == 0x02) await AuthenticateAsync(stream, cancellationToken);
 
         var hostBytes = Encoding.ASCII.GetBytes(target.Host);
@@ -74,7 +74,7 @@ internal sealed class Socks5Proxy(ProxySettings settings)
         await stream.WriteAsync(request, cancellationToken);
         var response = new byte[2];
         await ReadExactlyAsync(stream, response, cancellationToken);
-        if (response[1] != 0x00) throw new IOException("SOCKS5 代理认证失败。");
+        if (response[0] != 1 || response[1] != 0x00) throw new IOException("SOCKS5 代理认证失败。");
     }
 
     private static async Task<int> ReadLengthAsync(Stream stream, CancellationToken cancellationToken)

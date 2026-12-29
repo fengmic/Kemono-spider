@@ -6,20 +6,21 @@ namespace KemonoDownloader.Wpf.Services;
 public interface IUserDialogService
 {
     bool Confirm(string message, string title);
-    void ShowMissingFiles(RepairScanResult scan);
+    IReadOnlyList<RepairFile>? ShowMissingFiles(RepairScanResult scan, IReadOnlyList<RepairFile>? selected);
 }
 
 public sealed class UserDialogService : IUserDialogService
 {
     public bool Confirm(string message, string title) =>
-        System.Windows.MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+        System.Windows.MessageBox.Show(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
 
-    public void ShowMissingFiles(RepairScanResult scan)
+    public IReadOnlyList<RepairFile>? ShowMissingFiles(RepairScanResult scan, IReadOnlyList<RepairFile>? selected)
     {
-        var window = new MissingFilesWindow(scan)
+        var window = new MissingFilesWindow(scan, selected)
         {
             Owner = System.Windows.Application.Current.MainWindow
         };
         window.ShowDialog();
+        return window.Selection;
     }
 }

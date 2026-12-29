@@ -59,6 +59,8 @@ internal sealed class StubApiClient : IKemonoApiClient
     public KemonoProfile Profile { get; init; } = new() { PublicId = "test-author" };
     public IReadOnlyList<KemonoPost> Posts { get; init; } = [];
     public KemonoPostDetail PostDetail { get; init; } = new();
+    public Func<int, ApiResult<IReadOnlyList<KemonoPost>>>? Page { get; init; }
+    public List<int> Offsets { get; } = [];
     public List<string> RequestedDomains { get; } = [];
 
     public Task<bool> VisitHomepageAsync(string domain, string userId, string service, int offset, CancellationToken cancellationToken)
@@ -76,7 +78,8 @@ internal sealed class StubApiClient : IKemonoApiClient
     {
         RequestedDomains.Add(domain);
         RequestSucceeded?.Invoke();
-        return Task.FromResult(new ApiResult<IReadOnlyList<KemonoPost>>(200, offset == 0 ? Posts : []));
+        Offsets.Add(offset);
+        return Task.FromResult(Page?.Invoke(offset) ?? new ApiResult<IReadOnlyList<KemonoPost>>(200, offset == 0 ? Posts : []));
     }
     public Task<ApiResult<KemonoPostDetail>> GetPostDetailAsync(string domain, string service, string userId, string postId, CancellationToken cancellationToken)
     {
@@ -136,7 +139,13 @@ internal sealed class ControlledFileDownloader : IFileDownloader
             _maxActive = Math.Max(_maxActive, _pending.Count);
         }
         using var registration = cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
-        return await completion.Task;
+        var result = await completion.Task;
+        if (result.Success)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+            await File.WriteAllTextAsync(destinationPath, "downloaded", cancellationToken);
+        }
+        return result;
     }
 
     public void Complete(string title, bool success = true)

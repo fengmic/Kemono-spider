@@ -5,10 +5,9 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <AssemblyName>MotionProbe</AssemblyName>
-    <RootNamespace>MotionProbe</RootNamespace>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
   </PropertyGroup>
   <ItemGroup>
-    <Page Include="..\..\src\KemonoDownloader.Wpf\Themes\AnimeTheme.xaml" Link="Themes\AnimeTheme.xaml" />
-    <Page Include="..\..\src\KemonoDownloader.Wpf\Themes\Animations.xaml" Link="Themes\Animations.xaml" />
+    <ProjectReference Include="..\..\src\KemonoDownloader.Wpf\KemonoDownloader.Wpf.csproj" />
   </ItemGroup>
 </Project>

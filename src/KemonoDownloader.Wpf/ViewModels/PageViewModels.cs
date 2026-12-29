@@ -26,10 +26,11 @@ public partial class AuthorQueueItemViewModel : ObservableObject
     public DownloadConfig Config { get; }
     public string Title => $"{Config.Service} / {Config.Username}";
     public string IdentityDetail => $"{Config.Service} / {Config.Username} · {Config.Domain} · 并发 {Config.Concurrent} · {(Config.Limit > 0 ? $"限制 {Config.Limit}" : "全部作品")}";
-    [ObservableProperty] private string _authorName = "正在获取作者名称...";
+    [ObservableProperty] private string _authorName = "等待启动";
+    [ObservableProperty] private bool _marked;
     [ObservableProperty] private string _statusText = "等待中";
     [ObservableProperty] private double _progressPercent;
-    [ObservableProperty] private string _currentItem = "等待前序任务";
+    [ObservableProperty] private string _currentItem = "等待执行";
     public bool IsPending => StatusText == "等待中";
 
     partial void OnStatusTextChanged(string value) => OnPropertyChanged(nameof(IsPending));
@@ -48,15 +49,24 @@ public partial class SinglePostViewModel : ObservableObject
 public partial class ResumeViewModel : ObservableObject
 {
     [ObservableProperty] private string _basePath = string.Empty;
+    public ObservableCollection<DownloadConfig> Options { get; } = [];
     [ObservableProperty] private string _taskInfo = "尚未加载进度文件";
     [ObservableProperty] private bool _resetProgress;
     [ObservableProperty] private DownloadConfig? _config;
+    public bool HasTask => Config is not null;
+    partial void OnConfigChanged(DownloadConfig? value) => OnPropertyChanged(nameof(HasTask));
     [ObservableProperty] private int _completedCount;
     [ObservableProperty] private int _totalCount;
 }
 
 public partial class SettingsViewModel : ObservableObject
 {
+    public IReadOnlyList<string> Themes { get; } = ["星莓紫", "深海蓝", "石墨灰"];
+    [ObservableProperty] private string _theme = "星莓紫";
+    [ObservableProperty] private bool _compact;
+    [ObservableProperty] private int _uiFontSize = 14;
+    public bool ProxyEnabled => ProxyType != ProxyType.None;
+    partial void OnProxyTypeChanged(ProxyType value) => OnPropertyChanged(nameof(ProxyEnabled));
     [ObservableProperty] private string _selectedDomain = KemonoRules.DefaultDomain;
     [ObservableProperty] private string _newDomain = string.Empty;
     [ObservableProperty] private int _retries;
@@ -85,6 +95,9 @@ public partial class SettingsViewModel : ObservableObject
 
     public void Load(AppSettings settings)
     {
+        Theme = Themes.Contains(settings.Workspace.Theme) ? settings.Workspace.Theme : Themes[0];
+        UiFontSize = Math.Clamp(settings.Workspace.UiFontSize, 13, 17);
+        Compact = settings.Workspace.Compact;
         Domains.Clear();
         foreach (var domain in KemonoRules.NormalizeDomains(settings.Domains)) Domains.Add(domain);
         SelectedDomain = Domains.Contains(settings.Domain, StringComparer.OrdinalIgnoreCase) ? settings.Domain : Domains[0];
@@ -143,6 +156,7 @@ public partial class RepairViewModel : ObservableObject
     [ObservableProperty] private string _resultText = "选择作者合集目录后扫描缺失文件";
     [ObservableProperty] private bool _canRepair;
     [ObservableProperty] private bool _canViewMissingFiles;
+    [ObservableProperty] private string _selectionText = "";
     [ObservableProperty] private int _corruptedCount;
 
     public RepairViewModel() => _selectedMode = Modes[0];

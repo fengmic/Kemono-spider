@@ -275,6 +275,7 @@ public sealed class NetworkAndDownloadTests
             {
                 Content = new ByteArrayContent([])
             };
+            response.Headers.ETag = new EntityTagHeaderValue("\"v1\"");
             response.Content.Headers.ContentRange = new ContentRangeHeaderValue(bytes.Length);
             return response;
         });
@@ -400,7 +401,7 @@ public sealed class NetworkAndDownloadTests
         Assert.Equal(TimeSpan.FromHours(12), DownloadWatchdog.CalculateHardTimeout("movie.mp4", null, settings));
         Assert.Equal(TimeSpan.FromHours(4), DownloadWatchdog.CalculateHardTimeout("archive.zip", null, settings));
         Assert.Equal(TimeSpan.FromHours(24), DownloadWatchdog.CalculateHardTimeout("huge.bin", 10L * 1024 * 1024 * 1024, settings));
-        Assert.Equal(TimeSpan.FromHours(12), DownloadWatchdog.CalculateHardTimeout("movie.mp4", null, settings with { DownloadMaxTotalHours = 1 }));
+        Assert.Equal(TimeSpan.FromHours(1), DownloadWatchdog.CalculateHardTimeout("movie.mp4", null, settings with { DownloadMaxTotalHours = 1 }));
     }
 
     private static HttpResponseMessage ResponseWithStream(HttpStatusCode status, Stream stream, long contentLength, string? etag = null)

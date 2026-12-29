@@ -15,6 +15,8 @@ public sealed class ScraperService : IScraperService
     private int _adaptiveConcurrent;
     private int _requestedConcurrent;
     private int _successfulRequests;
+    private long _recoverAfter;
+    private TaskCompletionSource<bool> _drained = CreateConcurrencySignal();
     private TaskCompletionSource<bool> _concurrencyChanged = CreateConcurrencySignal();
 
     public ScraperService(IKemonoApiClient apiClient, IFileDownloader fileDownloader, IProgressStore progressStore, ISettingsStore settingsStore)
@@ -53,6 +55,7 @@ public sealed class ScraperService : IScraperService
         lock (_stateLock)
         {
             if (IsRunning) throw new InvalidOperationException("已有下载任务正在运行。");
+            _drained = CreateConcurrencySignal();
             IsRunning = true;
             _runCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         }
@@ -61,15 +64,14 @@ public sealed class ScraperService : IScraperService
         _requestedConcurrent = config.Concurrent > 0 ? config.Concurrent : _settingsStore.Current.DefaultConcurrent;
         _adaptiveConcurrent = _requestedConcurrent;
         _successfulRequests = 0;
+        _recoverAfter = 0;
         _concurrencyChanged = CreateConcurrencySignal();
         Report(ScrapeEvent.StatusChanged(DownloadTaskStatus.Running));
         Report(ScrapeEvent.Log("========== 开始爬取任务 =========="));
 
         try
         {
-            var result = config.Mode == DownloadMode.SinglePost
-                ? await RunSinglePostAsync(config, _runCancellation.Token)
-                : await RunAuthorAsync(config, _runCancellation.Token);
+            var result = await Task.Run(() => RunAsync(config, _runCancellation.Token));
             Report(ScrapeEvent.StatusChanged(result.Status));
             return result;
         }
@@ -89,11 +91,12 @@ public sealed class ScraperService : IScraperService
         {
             lock (_stateLock)
             {
+                _progress = null;
                 IsRunning = false;
+                _drained.TrySetResult(true);
                 _runCancellation?.Dispose();
                 _runCancellation = null;
             }
-            _progress = null;
         }
     }
 
@@ -105,59 +108,206 @@ public sealed class ScraperService : IScraperService
             {
                 Report(ScrapeEvent.Log("正在停止任务；已下载的部分文件将保留用于断点续传...", LogLevel.Warning));
                 _runCancellation?.Cancel();
+                return _drained.Task;
             }
         }
         return Task.CompletedTask;
     }
 
-    private async Task<ScrapeResult> RunAuthorAsync(DownloadConfig config, CancellationToken cancellationToken)
+    private async Task<ScrapeResult> RunAsync(DownloadConfig config, CancellationToken token)
     {
-        Report(ScrapeEvent.Log("任务模式：作者集合下载"));
-        Report(ScrapeEvent.Log($"服务器：https://{config.Domain}"));
-        Report(ScrapeEvent.Log($"服务平台：{config.Service}"));
-        Report(ScrapeEvent.Log($"作者 ID：{config.Username}"));
-        Report(ScrapeEvent.Log($"保存路径：{config.SavePath}"));
-
-        var profile = await GetProfileAsync(config.Domain, config.Username, config.Service, cancellationToken)
-            ?? throw new InvalidOperationException("获取用户资料失败。");
-        var authorName = GetAuthorName(profile, config.Username);
-        Report(ScrapeEvent.Author(authorName));
-        Report(ScrapeEvent.Log($"作者名称：{authorName}", LogLevel.Success));
-        var paths = CreateDirectories(config.SavePath, authorName, config.Username, config.AuthorDirectoryOverride);
-        var progressDocument = await LoadOrCreateProgressAsync(paths.ProgressFile, config, cancellationToken);
-
-        var posts = await GetPostsAsync(config.Domain, config.Username, config.Service, config.Limit, cancellationToken);
-        if (posts.Count == 0)
+        ParsedPostUrl? single = null;
+        if (config.Mode == DownloadMode.SinglePost)
         {
-            Report(ScrapeEvent.Log("未获取到任何作品数据。", LogLevel.Warning));
-            return new ScrapeResult(DownloadTaskStatus.Completed, 0, 0, 0);
+            single = KemonoRules.ParsePostUrl(config.PostUrl, _settingsStore.Current.Domains.Append(config.Domain), config.Domain);
+            config = config with { Username = single.UserId, Service = single.Service, PostUrl = single.CanonicalUri.ToString() };
         }
+        var profile = await GetProfileAsync(config.Domain, config.Username, config.Service, token)
+            ?? throw new IOException("获取用户资料失败。");
+        var author = GetAuthorName(profile, config.Username);
+        Report(ScrapeEvent.Author(author));
+        var root = await ResolveDirectoryAsync(config, author, token);
+        var path = ArchivePath.Child(root, "download_progress.json");
+        Directory.CreateDirectory(ArchivePath.Child(root, "json"));
+        Directory.CreateDirectory(ArchivePath.Child(root, "src"));
+        await using var lease = new FileStream(ArchivePath.Child(root, ".download.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+        var exists = await _progressStore.ExistsAsync(path, token);
+        var doc = exists ? await _progressStore.LoadAsync(path, token) : new ProgressDocument { Config = config };
+        if (!Owns(doc.Config, config)) throw new IOException("作者目录归属不符，已停止写入。");
+        var marker = ArchivePath.Child(root, ".kemono-owner");
+        var identity = $"{config.Service}/{config.Username}";
+        if (File.Exists(marker) && await File.ReadAllTextAsync(marker, token) != identity)
+            throw new IOException("已有作者标记与当前任务不一致。");
+        var index = await ArchiveIndex.OpenAsync(root, doc, token);
+        if (config.ForceFresh && exists)
+        {
+            await ArchivePath.SaveAsync($"{path}.{Guid.NewGuid():N}.bak", doc, token);
+            if (single is null) doc.Records.Clear();
+            else doc.Records.Remove(single.PostId);
+        }
+        if (doc.Records.Count > 0) Report(ScrapeEvent.Incremental(doc.Records.Count));
+        var saved = config with { ForceFresh = false, AuthorDirectoryOverride = "" };
+        if (doc.Config.Mode == DownloadMode.SinglePost)
+        {
+            var previous = KemonoRules.ParsePostUrl(doc.Config.PostUrl, [doc.Config.Domain]);
+            doc.SingleTasks[previous.PostId] = doc.Config;
+        }
+        if (single is null || doc.Config.Mode == DownloadMode.SinglePost) doc.Config = saved;
+        if (single is not null) doc.SingleTasks[single.PostId] = saved;
 
-        await SavePostsPagesAsync(paths.JsonDirectory, posts, cancellationToken);
-        return await DownloadPostsAsync(posts, config, paths.SourceDirectory, paths.ProgressFile, progressDocument, cancellationToken);
+
+        var oldSession = doc.Session;
+        doc.Session = Guid.NewGuid();
+        await _progressStore.SaveAsync(path, doc, token);
+        ProgressStore.Cleanup(path, oldSession);
+        if (!File.Exists(marker))
+        {
+            var temporary = $"{marker}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                await File.WriteAllTextAsync(temporary, identity, token);
+                File.Move(temporary, marker);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+        var totals = new DownloadTotals();
+        var schedule = new DownloadScheduler(config, root, doc, totals, Report,
+            () => Volatile.Read(ref _adaptiveConcurrent), () => Volatile.Read(ref _concurrencyChanged).Task);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var offset = 0;
+        try
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                IReadOnlyList<KemonoPost>? page;
+                if (single is not null)
+                {
+                    var target = await FindSinglePostAsync(config.Domain, single, token)
+                        ?? throw new IOException($"未找到作品 {single.PostId}。");
+                    page = [target];
+                }
+                else
+                {
+                    page = await FetchPageAsync(config, offset, token);
+                    if (page is null) { doc.MissingOffset = offset; break; }
+                    if (page.Count == 0) { doc.MissingOffset = null; break; }
+                }
+                if (page.Count > KemonoRules.PageSize || page.Any(p => p is null))
+                    throw new IOException("服务器返回的分页格式无效，请检查归档。");
+                var batch = page.Where(p => seen.Add(p.Id)).Take(config.Limit > 0 ? config.Limit - totals.Processed : KemonoRules.PageSize).ToArray();
+                if (batch.Length == 0) { doc.MissingOffset = offset; break; }
+                var posts = batch.Select(p => index.Map(p)).ToArray();
+                foreach (var post in posts)
+                {
+                    doc.Records.Remove(post.Metadata.PostId);
+                    // A crash after promotion but before the final page checkpoint must not turn a preview into an original.
+                    if (config.UseThumbnail)
+                        foreach (var file in post.Files.Where(f => !f.Retired && KemonoRules.IsImageFile(f.Name)))
+                            if (!File.Exists(ArchivePath.FilePath(root, post, file))) file.Quality = FileQuality.Preview;
+                }
+                await ProgressStore.CheckpointAsync(path, doc, offset, posts, token);
+                var json = single is null ? $"{offset / KemonoRules.PageSize + 1}.json" : $"post_{single.PostId}.json";
+                var jsonPath = ArchivePath.Child(root, "json", json);
+                if (single is null) await ArchivePath.SaveAsync(jsonPath, batch, token);
+                else await ArchivePath.SaveAsync(jsonPath, batch[0], token);
+                var transfer = new AttachmentTransfer(_apiClient, _fileDownloader, _settingsStore, config.Domain, Report);
+                await schedule.RunPageAsync(posts, transfer, token);
+                await ProgressStore.CheckpointAsync(path, doc, offset, posts, token);
+                if (single is not null) break;
+                if (doc.MissingOffset == offset) doc.MissingOffset = null;
+                if (config.Limit > 0 && totals.Processed >= config.Limit) { doc.MissingOffset = null; break; }
+                offset = checked(offset + KemonoRules.PageSize);
+            }
+        }
+        finally
+        {
+            var session = doc.Session;
+            doc.Session = Guid.Empty;
+            await _progressStore.SaveAsync(path, doc, CancellationToken.None);
+            ProgressStore.Cleanup(path, session);
+        }
+        var result = totals.Result(single is null ? doc.MissingOffset : null);
+        var summary = result.Error ?? $"完成 {totals.Completed} 篇，跳过 {totals.Skipped} 篇，新下载 {totals.Downloaded}，已有 {totals.Existing}，未选 {totals.Excluded}";
+        Report(ScrapeEvent.Progress(totals.Processed, totals.Processed + (result.MissingOffset.HasValue ? 1 : 0), totals.Downloaded, summary));
+        Report(ScrapeEvent.Log(summary, result.Status == DownloadTaskStatus.Completed ? LogLevel.Success : LogLevel.Warning));
+        return result;
     }
 
-    private async Task<ScrapeResult> RunSinglePostAsync(DownloadConfig config, CancellationToken cancellationToken)
+    private static bool Owns(DownloadConfig a, DownloadConfig b) => a.Service == b.Service && a.Username == b.Username;
+
+    private async Task<string> ResolveDirectoryAsync(DownloadConfig config, string author, CancellationToken token)
     {
-        var parsed = KemonoRules.ParsePostUrl(config.PostUrl, _settingsStore.Current.Domains.Append(config.Domain), config.Domain);
-        Report(ScrapeEvent.Log("任务模式：单作品下载"));
-        Report(ScrapeEvent.Log($"服务器：https://{config.Domain}"));
-        Report(ScrapeEvent.Log($"作品链接：{parsed.CanonicalUri}"));
-        Report(ScrapeEvent.Log($"保存路径：{config.SavePath}"));
+        if (!string.IsNullOrWhiteSpace(config.AuthorDirectoryOverride)) return Path.GetFullPath(config.AuthorDirectoryOverride);
+        var root = Path.GetFullPath(config.SavePath);
+        Directory.CreateDirectory(root);
+        var preferred = ArchivePath.Child(root, author);
+        var fallback = ArchivePath.Child(root, $"user_{config.Username}");
+        if (!Directory.Exists(preferred) && Directory.Exists(fallback) &&
+            !File.Exists(Path.Combine(fallback, ".kemono-owner")) && !File.Exists(Path.Combine(fallback, "download_progress.json")) && !Directory.Exists(Path.Combine(fallback, "src")))
+            Directory.Move(fallback, preferred);
 
-        var profile = await GetProfileAsync(config.Domain, parsed.UserId, parsed.Service, cancellationToken)
-            ?? throw new InvalidOperationException("获取用户资料失败。");
-        var authorName = GetAuthorName(profile, parsed.UserId);
-        Report(ScrapeEvent.Author(authorName));
-        Report(ScrapeEvent.Log($"作者名称：{authorName}", LogLevel.Success));
-        var normalizedConfig = config with { Service = parsed.Service, Username = parsed.UserId, PostUrl = parsed.CanonicalUri.ToString() };
-        var paths = CreateDirectories(config.SavePath, authorName, parsed.UserId, config.AuthorDirectoryOverride);
-        var progressDocument = await LoadOrCreateProgressAsync(paths.ProgressFile, normalizedConfig, cancellationToken);
-        var post = await FindSinglePostAsync(config.Domain, parsed, cancellationToken)
-            ?? throw new InvalidOperationException($"未找到 ID 为 {parsed.PostId} 的作品。");
+        // The small owner marker lets renamed authors keep their archive without loading every progress file.
+        foreach (var directory in Directory.EnumerateDirectories(root))
+        {
+            if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint)) continue;
+            var marker = Path.Combine(directory, ".kemono-owner");
+            if (!File.Exists(marker) || File.GetAttributes(marker).HasFlag(FileAttributes.ReparsePoint)) continue;
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                if (new FileInfo(marker).Length <= 1024 && await File.ReadAllTextAsync(marker, token) == $"{config.Service}/{config.Username}")
+                    return directory;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Report(ScrapeEvent.Log($"无法读取作者标记 {marker}：{e.Message}", LogLevel.Warning));
+            }
+        }
+        foreach (var candidate in new[] { preferred, fallback })
+        {
+            var candidateMarker = ArchivePath.Child(candidate, ".kemono-owner");
+            if (File.Exists(candidateMarker)) continue;
+            var progress = ArchivePath.Child(candidate, "download_progress.json");
+            if (File.Exists(progress) && Owns((await _progressStore.LoadAsync(progress, token)).Config, config))
+                return candidate;
+        }
+        if (Directory.Exists(preferred) && (File.Exists(Path.Combine(preferred, ".kemono-owner")) ||
+            Directory.Exists(Path.Combine(preferred, "src")) ||
+            Directory.Exists(Path.Combine(preferred, "json")) || File.Exists(Path.Combine(preferred, "download_progress.json"))))
+        {
+            var suffix = $" [{config.Service}-{config.Username}]";
+            if (suffix.Length > 200) throw new IOException("作者标识过长。");
+            preferred = ArchivePath.Child(root, author[..Math.Min(author.Length, 235 - suffix.Length)] + suffix);
+            if (Directory.Exists(preferred)) throw new IOException($"作者目录归属不明：{preferred}");
+        }
+        return preferred;
+    }
 
-        await SaveJsonAsync(Path.Combine(paths.JsonDirectory, $"post_{parsed.PostId}.json"), post, cancellationToken);
-        return await DownloadPostsAsync([post], normalizedConfig, paths.SourceDirectory, paths.ProgressFile, progressDocument, cancellationToken);
+    private async Task<IReadOnlyList<KemonoPost>?> FetchPageAsync(DownloadConfig config, int offset, CancellationToken token)
+    {
+        for (var attempt = 1; attempt <= KemonoRules.MaxConsecutivePageErrors; attempt++)
+        {
+            try
+            {
+                if (await _apiClient.VisitHomepageAsync(config.Domain, config.Username, config.Service, offset, token))
+                {
+                    await Task.Delay(_settingsStore.Current.PageRequestDelayMs, token);
+                    var response = await _apiClient.GetPostsPageAsync(config.Domain, config.Username, config.Service, offset, token);
+                    if (response.IsSuccess) return response.Value;
+                    Report(ScrapeEvent.Log($"分页偏移 {offset} 请求失败，HTTP {response.StatusCode}", LogLevel.Warning));
+                    if (response.StatusCode is >= 400 and < 500 and not (408 or 429)) break;
+                }
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException or JsonException)
+            {
+                Report(ScrapeEvent.Log($"偏移 {offset} 第 {attempt} 次失败：{e.Message}", LogLevel.Warning));
+            }
+            if (attempt < KemonoRules.MaxConsecutivePageErrors)
+                await Task.Delay(_settingsStore.Current.PageRequestDelayMs, token);
+        }
+        return null;
     }
 
     private async Task<KemonoProfile?> GetProfileAsync(string domain, string userId, string service, CancellationToken cancellationToken)
@@ -169,310 +319,29 @@ public sealed class ScraperService : IScraperService
         return result.IsSuccess ? result.Value : null;
     }
 
-    private async Task<IReadOnlyList<KemonoPost>> GetPostsAsync(string domain, string userId, string service, int limit, CancellationToken cancellationToken)
-    {
-        var posts = new List<KemonoPost>();
-        var offset = 0;
-        var page = 1;
-        var consecutiveErrors = 0;
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                if (!await _apiClient.VisitHomepageAsync(domain, userId, service, offset, cancellationToken))
-                {
-                    consecutiveErrors++;
-                }
-                else
-                {
-                    await Task.Delay(_settingsStore.Current.PageRequestDelayMs, cancellationToken);
-                    Report(ScrapeEvent.Log($"正在获取第 {page} 页作品数据..."));
-                    var response = await _apiClient.GetPostsPageAsync(domain, userId, service, offset, cancellationToken);
-                    if (response.IsSuccess)
-                    {
-                        var pagePosts = response.Value!;
-                        if (pagePosts.Count == 0) break;
-                        posts.AddRange(pagePosts);
-                        consecutiveErrors = 0;
-                        Report(ScrapeEvent.Log($"第 {page} 页获取 {pagePosts.Count} 条，累计 {posts.Count} 条。"));
-                        if (limit > 0 && posts.Count >= limit) return posts.Take(limit).ToArray();
-                        offset += KemonoRules.PageSize;
-                        page++;
-                        continue;
-                    }
-                    consecutiveErrors++;
-                }
-            }
-            catch (Exception error) when (error is HttpRequestException or JsonException or IOException)
-            {
-                consecutiveErrors++;
-                Report(ScrapeEvent.Log($"第 {page} 页获取失败：{error.Message}", LogLevel.Warning));
-            }
-
-            if (consecutiveErrors >= KemonoRules.MaxConsecutivePageErrors)
-            {
-                Report(ScrapeEvent.Log("连续分页错误达到上限，停止继续获取。", LogLevel.Error));
-                break;
-            }
-            offset += KemonoRules.PageSize;
-            page++;
-        }
-        return posts;
-    }
-
     private async Task<KemonoPost?> FindSinglePostAsync(string domain, ParsedPostUrl parsed, CancellationToken cancellationToken)
     {
-        var offset = 0;
-        var page = 1;
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!await _apiClient.VisitHomepageAsync(domain, parsed.UserId, parsed.Service, offset, cancellationToken)) return null;
-            await Task.Delay(_settingsStore.Current.PageRequestDelayMs, cancellationToken);
-            Report(ScrapeEvent.Log($"正在第 {page} 页查找作品 {parsed.PostId}..."));
-            var response = await _apiClient.GetPostsPageAsync(domain, parsed.UserId, parsed.Service, offset, cancellationToken);
-            if (!response.IsSuccess) return null;
-            var pagePosts = response.Value!;
-            var target = pagePosts.FirstOrDefault(post => string.Equals(post.Id, parsed.PostId, StringComparison.Ordinal));
-            if (target is not null) return target;
-            if (pagePosts.Count < KemonoRules.PageSize) return null;
-            offset += KemonoRules.PageSize;
-            page++;
-        }
-    }
-
-    private async Task<ScrapeResult> DownloadPostsAsync(IReadOnlyList<KemonoPost> posts, DownloadConfig config, string sourceDirectory, string progressFile, ProgressDocument progressDocument, CancellationToken cancellationToken)
-    {
-        var completed = 0;
-        var skipped = 0;
-        var downloaded = 0;
-        var processed = 0;
-        var plans = new List<PostDownloadPlan>();
-        var immediateAttachmentCount = 0;
-        var admissionDelay = TimeSpan.Zero;
-        using var thumbnailPreparationGate = new SemaphoreSlim(Math.Min(2, _requestedConcurrent), Math.Min(2, _requestedConcurrent));
-
-        foreach (var post in posts)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var metadata = KemonoRules.GetPostMetadata(post);
-            if (config.SkipExisting && progressDocument.Records.ContainsKey(metadata.Key))
-            {
-                skipped++;
-                processed++;
-                Report(ScrapeEvent.Log($"作品 {metadata.FolderName} 已完成，跳过。"));
-                Report(ScrapeEvent.Progress(processed, posts.Count, downloaded, metadata.FolderName));
-                continue;
-            }
-
-            var attachmentTasks = KemonoRules.GetDownloadTasks(post);
-            var plan = new PostDownloadPlan(
-                post,
-                metadata,
-                Path.Combine(sourceDirectory, metadata.FolderName),
-                attachmentTasks,
-                admissionDelay);
-            plan.PreparationTask = PreparePlanAsync(plan, config, thumbnailPreparationGate, cancellationToken);
-            plans.Add(plan);
-
-            if (admissionDelay == TimeSpan.Zero)
-            {
-                immediateAttachmentCount += attachmentTasks.Count;
-                if (immediateAttachmentCount >= _requestedConcurrent && config.BatchDelayMs > 0)
-                {
-                    admissionDelay = TimeSpan.FromMilliseconds(config.BatchDelayMs);
-                }
-            }
-            else
-            {
-                admissionDelay += TimeSpan.FromMilliseconds(config.BatchDelayMs);
-            }
-        }
-
-        var preparing = plans.Select(plan => plan.PreparationTask).ToList();
-        var readyPlans = new Queue<PostDownloadPlan>();
-        var running = new List<Task<AttachmentExecutionResult>>();
-
-        while (preparing.Count > 0 || readyPlans.Count > 0 || running.Count > 0)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var preparedTasks = preparing.Where(task => task.IsCompleted).ToArray();
-            foreach (var preparedTask in preparedTasks)
-            {
-                var plan = await preparedTask;
-                preparing.Remove(preparedTask);
-                if (plan.TotalAttachments == 0)
-                {
-                    await FinalizePlanAsync(plan, progressDocument, progressFile, cancellationToken);
-                    completed++;
-                    processed++;
-                    Report(ScrapeEvent.Progress(processed, posts.Count, downloaded, plan.Metadata.FolderName));
-                }
-                else
-                {
-                    readyPlans.Enqueue(plan);
-                }
-            }
-
-            var concurrencySignal = Volatile.Read(ref _concurrencyChanged).Task;
-            var concurrency = Math.Max(1, Volatile.Read(ref _adaptiveConcurrent));
-            while (running.Count < concurrency && readyPlans.Count > 0)
-            {
-                var plan = readyPlans.Dequeue();
-                if (!plan.TryTakeNext(out var entry)) continue;
-                if (plan.HasPendingAttachments) readyPlans.Enqueue(plan);
-                var filename = KemonoRules.GetSequentialFilename(entry.Attachment, entry.Index);
-                Report(ScrapeEvent.Progress(processed, posts.Count, downloaded, $"{plan.Metadata.FolderName}/{filename}"));
-                running.Add(ExecuteAttachmentAsync(plan, entry, config, cancellationToken));
-            }
-
-            if (preparing.Count == 0 && running.Count == 0) continue;
-
-            var waitTasks = new List<Task>(preparing.Count + running.Count + 1);
-            waitTasks.AddRange(preparing);
-            waitTasks.AddRange(running);
-            if (readyPlans.Count > 0) waitTasks.Add(concurrencySignal);
-            var finishedTask = await Task.WhenAny(waitTasks);
-
-            var runningIndex = running.FindIndex(task => ReferenceEquals(task, finishedTask));
-            if (runningIndex < 0) continue;
-
-            var outcome = await running[runningIndex];
-            running.RemoveAt(runningIndex);
-            if (outcome.Success) downloaded++;
-            outcome.Plan.RecordOutcome(outcome.Success);
-            if (!outcome.Plan.IsFinished) continue;
-
-            var planCompleted = await FinalizePlanAsync(outcome.Plan, progressDocument, progressFile, cancellationToken);
-            if (planCompleted) completed++;
-            processed++;
-            Report(ScrapeEvent.Progress(processed, posts.Count, downloaded, outcome.Plan.Metadata.FolderName));
-        }
-
-        Report(ScrapeEvent.Progress(posts.Count, posts.Count, downloaded, "已完成"));
-        Report(ScrapeEvent.Log($"下载完成：处理 {completed} 个作品，跳过 {skipped} 个作品，成功文件 {downloaded} 个。", LogLevel.Success));
-        return new ScrapeResult(DownloadTaskStatus.Completed, completed, skipped, downloaded);
-    }
-
-    private async Task<PostDownloadPlan> PreparePlanAsync(PostDownloadPlan plan, DownloadConfig config, SemaphoreSlim preparationGate, CancellationToken cancellationToken)
-    {
-        if (plan.AdmissionDelay > TimeSpan.Zero) await Task.Delay(plan.AdmissionDelay, cancellationToken);
-        if (config.UseThumbnail)
-        {
-            await preparationGate.WaitAsync(cancellationToken);
-            try
-            {
-                plan.ThumbnailMap = await GetThumbnailMapAsync(config.Domain, plan.Post, plan.Metadata.PostId, cancellationToken);
-            }
-            catch (Exception error) when (error is HttpRequestException or IOException or JsonException)
-            {
-                Report(ScrapeEvent.Log($"获取作品 {plan.Metadata.FolderName} 的缩略图数据失败：{error.Message}", LogLevel.Warning));
-            }
-            finally
-            {
-                preparationGate.Release();
-            }
-        }
-        return plan;
-    }
-
-    private async Task<bool> FinalizePlanAsync(PostDownloadPlan plan, ProgressDocument progressDocument, string progressFile, CancellationToken cancellationToken)
-    {
-        if (plan.SuccessfulAttachments != plan.TotalAttachments)
-        {
-            Report(ScrapeEvent.Log($"作品 {plan.Metadata.FolderName} 有 {plan.TotalAttachments - plan.SuccessfulAttachments} 个附件在重试后仍失败，将不会标记为完成。", LogLevel.Warning));
-            return false;
-        }
-
-        progressDocument.Records[plan.Metadata.Key] = new ProgressRecord
-        {
-            PostId = plan.Metadata.PostId,
-            PostTitle = plan.Metadata.PostTitle,
-            PostDate = plan.Metadata.PostDate,
-            AttachmentsCount = plan.TotalAttachments,
-            DownloadedAttachments = plan.SuccessfulAttachments,
-            CompletedTime = DateTimeOffset.UtcNow
-        };
-        await _progressStore.SaveAsync(progressFile, progressDocument, cancellationToken);
-        Report(ScrapeEvent.Log($"作品 {plan.Metadata.FolderName} 下载完成，共 {plan.SuccessfulAttachments} 个附件。", LogLevel.Success));
-        return true;
-    }
-
-    private async Task<AttachmentExecutionResult> ExecuteAttachmentAsync(PostDownloadPlan plan, (KemonoAttachment Attachment, int Index) entry, DownloadConfig config, CancellationToken cancellationToken)
-    {
-        var success = await DownloadAttachmentAsync(entry, plan.ThumbnailMap, config, plan.Folder, cancellationToken);
-        return new AttachmentExecutionResult(plan, success);
-    }
-
-    private async Task<bool> DownloadAttachmentAsync((KemonoAttachment Attachment, int Index) entry, IReadOnlyDictionary<string, Uri>? thumbnailMap, DownloadConfig config, string folder, CancellationToken cancellationToken)
-    {
-        var filename = KemonoRules.GetSequentialFilename(entry.Attachment, entry.Index);
-        Uri uri;
-        if (config.UseThumbnail)
-        {
-            if (thumbnailMap is null || !thumbnailMap.TryGetValue(entry.Attachment.Name, out uri!)) return false;
-        }
-        else
-        {
-            uri = KemonoRules.BuildDownloadUri(entry.Attachment, config.Domain);
-        }
-
         try
         {
-            var destination = Path.Combine(folder, filename);
-            Report(ScrapeEvent.Log($"正在下载：{filename}"));
-            var result = await _fileDownloader.DownloadAsync(uri, config.Domain, destination, KemonoRules.GetDownloadTimeout(filename, _settingsStore.Current), overwrite: !config.SkipExisting, cancellationToken);
-            Report(ScrapeEvent.Log(result.AlreadyExists ? $"文件已存在：{filename}" : $"下载完成：{filename}", result.AlreadyExists ? LogLevel.Information : LogLevel.Success));
-            return result.Success;
+            var response = await _apiClient.GetPostDetailAsync(domain, parsed.Service, parsed.UserId, parsed.PostId, cancellationToken);
+            var detail = response.Value?.Post;
+            if (response.IsSuccess && detail is not null && detail.Id == parsed.PostId &&
+                detail.User == parsed.UserId && detail.Service == parsed.Service && detail.HasAttachmentList &&
+                KemonoRules.GetDownloadTasks(detail).Count > 0) return detail;
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception e) when (e is HttpRequestException or IOException or JsonException)
         {
-            Report(ScrapeEvent.Log($"下载超时：{filename}", LogLevel.Warning));
-            return false;
+            Report(ScrapeEvent.Log($"详情不可用，改用分页：{e.Message}", LogLevel.Warning));
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or UnauthorizedAccessException)
+        var config = new DownloadConfig { Domain = domain, Username = parsed.UserId, Service = parsed.Service };
+        var seen = new HashSet<string>();
+        for (var offset = 0; ; offset = checked(offset + KemonoRules.PageSize))
         {
-            Report(ScrapeEvent.Log($"下载失败 {filename}：{error.Message}", LogLevel.Warning));
-            return false;
+            var page = await FetchPageAsync(config, offset, cancellationToken) ?? throw new IOException($"无法读取偏移 {offset}。");
+            var match = page.FirstOrDefault(p => p.Id == parsed.PostId);
+            if (match is not null) return match;
+            if (page.Count < KemonoRules.PageSize || !seen.Add(page[0].Id)) return null;
         }
-    }
-
-    private async Task<IReadOnlyDictionary<string, Uri>?> GetThumbnailMapAsync(string domain, KemonoPost post, string postId, CancellationToken cancellationToken)
-    {
-        var service = post.Service;
-        var userId = post.User;
-        if (string.IsNullOrWhiteSpace(service) || string.IsNullOrWhiteSpace(userId)) return null;
-        var detail = await _apiClient.GetPostDetailAsync(domain, service, userId, postId, cancellationToken);
-        if (!detail.IsSuccess) return null;
-        return detail.Value!.Previews
-            .Where(preview => string.Equals(preview.Type, "thumbnail", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(preview.Name) && !string.IsNullOrWhiteSpace(preview.Path))
-            .GroupBy(preview => preview.Name, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => new Uri($"{KemonoRules.GetThumbnailBaseUrl(domain)}/thumbnail/data{group.First().Path}"), StringComparer.Ordinal);
-    }
-
-    private async Task<ProgressDocument> LoadOrCreateProgressAsync(string progressFile, DownloadConfig config, CancellationToken cancellationToken)
-    {
-        ProgressDocument document;
-        var progressExists = await _progressStore.ExistsAsync(progressFile, cancellationToken);
-        if (progressExists)
-        {
-            var existing = await _progressStore.LoadAsync(progressFile, cancellationToken);
-            document = config.ForceFresh ? new ProgressDocument() : existing;
-            if (!config.ForceFresh && document.Records.Count > 0)
-            {
-                Report(ScrapeEvent.Incremental(document.Records.Count));
-                Report(ScrapeEvent.Log($"检测到 {document.Records.Count} 个已完成作品，启用增量/续传模式。", LogLevel.Success));
-            }
-        }
-        else
-        {
-            document = new ProgressDocument();
-        }
-        if (config.ForceFresh) Report(ScrapeEvent.Log("已创建全新进度记录。"));
-        document.Config = config with { ForceFresh = false };
-        await _progressStore.SaveAsync(progressFile, document, cancellationToken);
-        return document;
     }
 
     private static string GetAuthorName(KemonoProfile profile, string userId)
@@ -482,55 +351,10 @@ public sealed class ScraperService : IScraperService
         return string.IsNullOrWhiteSpace(name) ? $"user_{userId}" : name;
     }
 
-    private DownloadPaths CreateDirectories(string savePath, string authorName, string userId, string authorDirectoryOverride)
-    {
-        var authorDirectory = string.IsNullOrWhiteSpace(authorDirectoryOverride)
-            ? Path.Combine(savePath, authorName)
-            : Path.GetFullPath(authorDirectoryOverride);
-        if (string.IsNullOrWhiteSpace(authorDirectoryOverride))
-        {
-            var fallbackName = $"user_{userId}";
-            var fallbackDirectory = Path.Combine(savePath, fallbackName);
-            if (!string.Equals(authorName, fallbackName, StringComparison.OrdinalIgnoreCase) &&
-                !Directory.Exists(authorDirectory) && Directory.Exists(fallbackDirectory))
-            {
-                try
-                {
-                    Directory.Move(fallbackDirectory, authorDirectory);
-                    Report(ScrapeEvent.Log($"已将旧作者目录 {fallbackName} 迁移为 {authorName}。", LogLevel.Success));
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                {
-                    authorDirectory = fallbackDirectory;
-                    Report(ScrapeEvent.Log($"作者目录重命名失败，将继续使用 {fallbackName}：{error.Message}", LogLevel.Warning));
-                }
-            }
-        }
-        var jsonDirectory = Path.Combine(authorDirectory, "json");
-        var sourceDirectory = Path.Combine(authorDirectory, "src");
-        Directory.CreateDirectory(jsonDirectory);
-        Directory.CreateDirectory(sourceDirectory);
-        return new DownloadPaths(authorDirectory, jsonDirectory, sourceDirectory, Path.Combine(authorDirectory, "download_progress.json"));
-    }
-
-    private static async Task SavePostsPagesAsync(string jsonDirectory, IReadOnlyList<KemonoPost> posts, CancellationToken cancellationToken)
-    {
-        var pages = (int)Math.Ceiling(posts.Count / (double)KemonoRules.PostsPerJsonFile);
-        for (var page = 0; page < pages; page++)
-        {
-            await SaveJsonAsync(Path.Combine(jsonDirectory, $"{page + 1}.json"), posts.Skip(page * KemonoRules.PostsPerJsonFile).Take(KemonoRules.PostsPerJsonFile).ToArray(), cancellationToken);
-        }
-    }
-
-    private static async Task SaveJsonAsync<T>(string path, T value, CancellationToken cancellationToken)
-    {
-        await using var stream = File.Create(path);
-        await JsonSerializer.SerializeAsync(stream, value, JsonDefaults.Options, cancellationToken);
-    }
-
     private void HandleRateLimited()
     {
         var current = Volatile.Read(ref _adaptiveConcurrent);
+        Interlocked.Exchange(ref _recoverAfter, Environment.TickCount64 + 5000);
         var reduced = Math.Max(1, current / 2);
         Interlocked.Exchange(ref _adaptiveConcurrent, reduced);
         Interlocked.Exchange(ref _successfulRequests, 0);
@@ -540,6 +364,7 @@ public sealed class ScraperService : IScraperService
 
     private void HandleRequestSucceeded()
     {
+        if (Environment.TickCount64 < Interlocked.Read(ref _recoverAfter)) return;
         if (Interlocked.Increment(ref _successfulRequests) < 2) return;
         Interlocked.Exchange(ref _successfulRequests, 0);
         var current = Volatile.Read(ref _adaptiveConcurrent);
@@ -563,47 +388,4 @@ public sealed class ScraperService : IScraperService
     private static TaskCompletionSource<bool> CreateConcurrencySignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private void Report(ScrapeEvent value) => _progress?.Report(value);
-
-    private sealed record DownloadPaths(string AuthorDirectory, string JsonDirectory, string SourceDirectory, string ProgressFile);
-    private sealed record AttachmentExecutionResult(PostDownloadPlan Plan, bool Success);
-
-    private sealed class PostDownloadPlan(
-        KemonoPost post,
-        PostMetadata metadata,
-        string folder,
-        IReadOnlyList<(KemonoAttachment Attachment, int Index)> attachments,
-        TimeSpan admissionDelay)
-    {
-        private int _cursor;
-        private int _finishedAttachments;
-
-        public KemonoPost Post { get; } = post;
-        public PostMetadata Metadata { get; } = metadata;
-        public string Folder { get; } = folder;
-        public IReadOnlyList<(KemonoAttachment Attachment, int Index)> Attachments { get; } = attachments;
-        public TimeSpan AdmissionDelay { get; } = admissionDelay;
-        public Task<PostDownloadPlan> PreparationTask { get; set; } = null!;
-        public IReadOnlyDictionary<string, Uri>? ThumbnailMap { get; set; }
-        public int TotalAttachments => Attachments.Count;
-        public int SuccessfulAttachments { get; private set; }
-        public bool HasPendingAttachments => _cursor < Attachments.Count;
-        public bool IsFinished => _finishedAttachments == Attachments.Count;
-
-        public bool TryTakeNext(out (KemonoAttachment Attachment, int Index) entry)
-        {
-            if (!HasPendingAttachments)
-            {
-                entry = default;
-                return false;
-            }
-            entry = Attachments[_cursor++];
-            return true;
-        }
-
-        public void RecordOutcome(bool success)
-        {
-            _finishedAttachments++;
-            if (success) SuccessfulAttachments++;
-        }
-    }
 }

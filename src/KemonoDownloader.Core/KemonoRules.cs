@@ -22,6 +22,16 @@ public static partial class KemonoRules
     [GeneratedRegex("[<>:\"/\\\\|?*\\x00-\\x1F]", RegexOptions.CultureInvariant)]
     private static partial Regex IllegalFilenameCharacters();
 
+    public static (string Service, string Id, string Domain) ParseAuthorUrl(string input, IEnumerable<string> domains)
+    {
+        if (Uri.TryCreate(input.Trim(), UriKind.Absolute, out var uri) &&
+            uri.Scheme is "https" or "http" && uri.UserInfo.Length == 0 && uri.IsDefaultPort &&
+            IsAllowedDomain(uri.Host, domains) &&
+            uri.AbsolutePath.Trim('/').Split('/') is [var service, "user", var id])
+            return (RequireId(service).ToLowerInvariant(), RequireId(id), NormalizeDomain(uri.Host));
+        throw new ArgumentException("请粘贴已添加服务器的作者主页链接。");
+    }
+
     public static ParsedPostUrl ParsePostUrl(string input, IEnumerable<string>? allowedDomains = null, string? canonicalDomain = null)
     {
         if (!Uri.TryCreate(input, UriKind.Absolute, out var uri) ||
@@ -37,6 +47,7 @@ public static partial class KemonoRules
             throw new ArgumentException("作品链接格式必须为 /<service>/user/<userId>/post/<postId>。", nameof(input));
         }
 
+        RequireId(segments[0]); RequireId(segments[2]); RequireId(segments[4]);
         var canonical = new Uri($"{GetBaseUrl(canonicalDomain ?? NormalizeDomain(uri.Host))}/{segments[0]}/user/{segments[2]}/post/{segments[4]}");
         return new ParsedPostUrl(segments[0], segments[2], segments[4], canonical);
     }
@@ -44,14 +55,28 @@ public static partial class KemonoRules
     public static string SanitizeFilename(string? value)
     {
         var sanitized = IllegalFilenameCharacters().Replace(value ?? string.Empty, "_").Trim().TrimEnd('.');
-        return sanitized.Length > 150 ? sanitized[..150].TrimEnd() : sanitized;
+        if (sanitized.Length > 150) sanitized = sanitized[..150].TrimEnd(' ', '.');
+        if (sanitized.Length > 0 && char.IsHighSurrogate(sanitized[^1])) sanitized = sanitized[..^1];
+        return ReservedName().IsMatch(sanitized) ? "_" + sanitized : sanitized;
+    }
+
+    [GeneratedRegex(@"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ReservedName();
+
+    public static string RequireId(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Length > 128 || id != SanitizeFilename(id) || id.Contains('#'))
+            throw new ArgumentException("作品、作者或服务 ID 无效。");
+        return id;
     }
 
     public static PostMetadata GetPostMetadata(KemonoPost post)
     {
-        var postId = string.IsNullOrWhiteSpace(post.Id) ? "unknown" : post.Id;
+        var postId = RequireId(post.Id);
         var postTitle = string.IsNullOrWhiteSpace(post.Title) ? $"post_{postId}" : post.Title.Trim();
         var postDate = string.IsNullOrWhiteSpace(post.Published) ? "unknown" : post.Published.Split('T', 2)[0];
+        if (postDate != "unknown" && !DateOnly.TryParseExact(postDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out _)) throw new ArgumentException("作品日期无效。");
         var cleanTitle = SanitizeFilename(postTitle);
         if (string.IsNullOrWhiteSpace(cleanTitle)) cleanTitle = $"post_{postId}";
         return new PostMetadata(postId, postTitle, postDate, cleanTitle, $"{postDate} {cleanTitle}", $"{postDate}_{cleanTitle}_{postId}");
@@ -60,18 +85,24 @@ public static partial class KemonoRules
     public static IReadOnlyList<(KemonoAttachment Attachment, int Index)> GetDownloadTasks(KemonoPost post)
     {
         var result = new List<(KemonoAttachment, int)>();
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        if (IsValid(post.File) && names.Add(post.File!.Name)) result.Add((post.File, 0));
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        if (IsValid(post.File) && paths.Add(post.File!.Path)) result.Add((post.File, 0));
 
-        foreach (var attachment in post.Attachments.Where(IsValid))
+        foreach (var attachment in (post.Attachments ?? []).Where(IsValid))
         {
-            if (names.Add(attachment.Name)) result.Add((attachment, result.Count));
+            if (paths.Add(attachment.Path)) result.Add((attachment, result.Count));
         }
 
         return result;
     }
 
-    public static string GetSequentialFilename(KemonoAttachment attachment, int index) => $"{index + 1}{Path.GetExtension(attachment.Name)}";
+    public static string GetSequentialFilename(KemonoAttachment attachment, int index)
+    {
+        var ext = Path.GetExtension(attachment.Name);
+        if (ext.Length > 32 || ext != SanitizeFilename(ext) || index is < 0 or >= int.MaxValue)
+            throw new ArgumentException("附件扩展名或序号无效。");
+        return $"{index + 1}{ext}";
+    }
 
     public static TimeSpan GetDownloadTimeout(string filename, AppSettings settings)
     {
@@ -88,6 +119,7 @@ public static partial class KemonoRules
     {
         var raw = attachment.Path.StartsWith('/') ? $"{GetFileBaseUrl(domain)}{attachment.Path}" : attachment.Path;
         var builder = new UriBuilder(raw);
+        ValidateSource(builder.Uri, domain);
         if (!builder.Query.Contains("f=", StringComparison.Ordinal))
         {
             var query = builder.Query.TrimStart('?');
@@ -95,6 +127,15 @@ public static partial class KemonoRules
             builder.Query = string.IsNullOrEmpty(query) ? $"f={encodedName}" : $"{query}&f={encodedName}";
         }
         return builder.Uri;
+    }
+
+    public static void ValidateSource(Uri uri, string domain)
+    {
+        var host = NormalizeDomain(domain);
+        if (!uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
+            !IsValidDomain(host) || !(uri.Host.Equals(host, StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.EndsWith("." + host, StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("附件来源与所选服务器不匹配。");
     }
 
     public static Uri BuildThumbnailUri(KemonoAttachment attachment, string domain = DefaultDomain)
@@ -111,6 +152,8 @@ public static partial class KemonoRules
         if (config.Limit < 0) throw new ArgumentOutOfRangeException(nameof(config), "限制数量不能小于 0。");
         if (config.BatchDelayMs is < 0 or > 5000) throw new ArgumentOutOfRangeException(nameof(config), "作品入队间隔必须在 0 到 5000 毫秒之间。");
         if (config.Mode == DownloadMode.Author && (string.IsNullOrWhiteSpace(config.Service) || string.IsNullOrWhiteSpace(config.Username))) throw new ArgumentException("作者模式需要服务平台和作者 ID。", nameof(config));
+        if (!Enum.IsDefined(config.Mode)) throw new ArgumentException("无效的下载模式。");
+        if (config.Mode == DownloadMode.Author) { RequireId(config.Service); RequireId(config.Username); }
         if (config.Mode == DownloadMode.SinglePost) _ = ParsePostUrl(config.PostUrl, AppSettings.DefaultDomains.Append(config.Domain), config.Domain);
     }
 
@@ -118,7 +161,7 @@ public static partial class KemonoRules
     {
         var domains = NormalizeDomains(settings.Domains);
         if (!domains.Contains(NormalizeDomain(settings.Domain), StringComparer.OrdinalIgnoreCase)) throw new ArgumentException("当前服务器域名不在可选列表中。", nameof(settings));
-        if (settings.Retries is < 1 or > 20 ||
+        if (settings.RequestTimeoutSeconds is < 1 or > 3600 || settings.Retries is < 1 or > 20 ||
             settings.ImageTimeoutSeconds is < 10 or > 3600 ||
             settings.VideoTimeoutSeconds is < 30 or > 7200 ||
             settings.DownloadHeaderTimeoutSeconds is < 5 or > 300 ||

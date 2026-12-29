@@ -15,7 +15,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref_name }}
@@ -23,6 +23,7 @@ concurrency:
 
 env:
   APP_NAME: KemonoDownloader
+  PROJECT_PATH: src/KemonoDownloader.Wpf/KemonoDownloader.Wpf.csproj
   CONFIGURATION: Release
   DOTNET_NOLOGO: 'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
@@ -104,9 +105,12 @@ jobs:
   # ---------------------------------------------------------------------------
   # 2. 打包。WPF/WinForms 只能在 Windows 上发布，且必须显式指定 -r win-x64
   # ---------------------------------------------------------------------------
+  verify:
+    uses: ./.github/workflows/ci.yml
+
   build:
     name: Publish ${{ matrix.rid }} (${{ matrix.variant }})
-    needs: version
+    needs: [version, verify]
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -141,57 +145,6 @@ jobs:
           cache: true
           cache-dependency-path: '**/*.csproj'
 
-      - name: Resolve app project
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $exclude = '[\\/](bin|obj|\.git|\.github|tests?|node_modules)[\\/]'
-          $files = @(Get-ChildItem -Path . -Recurse -Filter *.csproj -File |
-            Where-Object { $_.FullName -notmatch $exclude })
-          if ($files.Count -eq 0) { throw '仓库里没有找到 .csproj' }
-
-          $candidates = @($files | ForEach-Object {
-              $text = Get-Content -LiteralPath $_.FullName -Raw
-              $isTest = ($text -match 'Microsoft\.NET\.Test\.Sdk') -or ($_.Name -match '(?i)test')
-              if ($isTest) { return }
-              [pscustomobject]@{
-                Rel       = (Resolve-Path -Relative -Path $_.FullName) -replace '\\', '/'
-                Text      = $text
-                IsDesktop = ($text -match '<UseWPF>\s*true') -or ($text -match '<UseWindowsForms>\s*true') -or ($text -match '<OutputType>\s*WinExe')
-                IsExe     = ($text -match '<OutputType>\s*(Win)?Exe')
-                IsMulti   = ($text -match '<TargetFrameworks>')
-              }
-            })
-          if ($candidates.Count -eq 0) { throw '所有 .csproj 都像测试工程，找不到可发布的入口' }
-
-          # 桌面可执行 > 可执行 > 其它；同级优先 src/ 下，再按路径排序保证可复现
-          $app = $candidates | Sort-Object -Property @(
-              @{ Expression = { if ($_.IsDesktop) { 0 } elseif ($_.IsExe) { 1 } else { 2 } } },
-              @{ Expression = { if ($_.Rel -match '(?i)^\.?/?src/') { 0 } else { 1 } } },
-              @{ Expression = { $_.Rel } }
-            ) | Select-Object -First 1
-
-          if (-not $app.IsDesktop -and -not $app.IsExe) {
-            throw "选中的 '$($app.Rel)' 是类库，不是应用入口"
-          }
-          Write-Host "project: $($app.Rel) (desktop=$($app.IsDesktop) exe=$($app.IsExe) multi=$($app.IsMulti))"
-
-          # 多目标工程必须用 --framework 收敛到 Windows TFM，否则 publish 会报错
-          $tfm = ''
-          if ($app.IsMulti) {
-            $m = [regex]::Match($app.Text, '(?s)<TargetFrameworks>\s*([^<]+)</TargetFrameworks>')
-            if ($m.Success) {
-              $tfm = ($m.Groups[1].Value -split ';' |
-                ForEach-Object { $_.Trim() } |
-                Where-Object { $_ -match 'windows' } |
-                Select-Object -First 1)
-            }
-            if (-not $tfm) { throw "多目标工程 '$($app.Rel)' 里没有 Windows TFM，无法用 win-x64 发布" }
-          }
-
-          "PROJECT_PATH=$($app.Rel)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          if ($tfm) { "TARGET_FRAMEWORK=$tfm" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
-
       - name: dotnet publish
         shell: pwsh
         run: |
@@ -223,7 +176,6 @@ jobs:
             )
           }
 
-          if ($env:TARGET_FRAMEWORK) { $dotnetArgs += @('--framework', $env:TARGET_FRAMEWORK) }
 
           Write-Host "dotnet $($dotnetArgs -join ' ')"
           dotnet @dotnetArgs
@@ -258,6 +210,8 @@ jobs:
   # 3. 建 Release 并上传产物（手动触发时该 action 会按 target_commitish 创建 tag）
   # ---------------------------------------------------------------------------
   release:
+    permissions:
+      contents: write
     name: Publish GitHub Release
     needs: [version, build]
     runs-on: ubuntu-latest
@@ -266,6 +220,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: KemonoDownloader-*
           merge-multiple: true
 
       - name: Checksums

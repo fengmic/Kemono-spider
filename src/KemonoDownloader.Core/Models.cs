@@ -7,7 +7,7 @@ public enum DownloadMode { Author, SinglePost }
 public enum ProxyType { None, Http, Https, Socks5 }
 public enum LogLevel { Information, Success, Warning, Error }
 public enum ScrapeEventKind { Log, Progress, Status, Incremental, AuthorResolved }
-public enum DownloadTaskStatus { Idle, Running, Completed, Stopped, Failed }
+public enum DownloadTaskStatus { Idle, Running, Completed, Stopped, Failed, Partial }
 public enum RepairScanMode { Corrupted, Missing }
 
 public sealed record DownloadConfig
@@ -45,6 +45,9 @@ public sealed record DownloadConfig
 
     [JsonPropertyName("batch_delay_ms")]
     public int BatchDelayMs { get; init; } = 500;
+
+    [JsonIgnore]
+    public string Label => Mode == DownloadMode.Author ? $"作者合集 · {Service}/{Username}" : $"单作品 · {PostUrl}";
 
     [JsonIgnore]
     public bool ForceFresh { get; init; }
@@ -140,6 +143,12 @@ public sealed record AppSettings
 
 public sealed record WorkspaceSettings
 {
+    public string Theme { get; init; } = "星莓紫";
+    public bool Compact { get; init; }
+    public int UiFontSize { get; init; } = 14;
+    public bool RememberQueue { get; init; }
+    public IReadOnlyList<QueuedTask> PendingQueue { get; init; } = [];
+
     [JsonPropertyName("selected_tab")]
     public int SelectedTab { get; init; }
     [JsonPropertyName("author_service")]
@@ -226,7 +235,14 @@ public sealed record KemonoPost
     public KemonoAttachment? File { get; init; }
 
     [JsonPropertyName("attachments")]
-    public IReadOnlyList<KemonoAttachment> Attachments { get; init; } = [];
+    public IReadOnlyList<KemonoAttachment> Attachments
+    {
+        get => _attachments ?? [];
+        init => _attachments = value;
+    }
+
+    private readonly IReadOnlyList<KemonoAttachment>? _attachments;
+    [JsonIgnore] public bool HasAttachmentList => _attachments is not null;
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? AdditionalData { get; init; }
@@ -246,6 +262,9 @@ public sealed record KemonoProfile
 
 public sealed record KemonoPostDetail
 {
+    [JsonPropertyName("post")]
+    public KemonoPost? Post { get; init; }
+
     [JsonPropertyName("previews")]
     public IReadOnlyList<KemonoPreview> Previews { get; init; } = [];
 }
@@ -274,12 +293,33 @@ public sealed record ProgressRecord
     public DateTimeOffset CompletedTime { get; init; }
 }
 
+public sealed record QueuedTask(DownloadConfig Config, bool ForceFresh);
+
+public enum FileQuality { Unknown, Preview, Original }
+
+public sealed record ArchiveFile(KemonoAttachment Attachment, int Index)
+{
+    public long Length { get; set; }
+    public FileQuality Quality { get; set; }
+    public bool NeedsRetry { get; set; }
+    public bool Retired { get; set; }
+    [JsonIgnore] public string Name => KemonoRules.GetSequentialFilename(Attachment, Index);
+}
+
+public sealed record ArchivedPost(PostMetadata Metadata, string Service, string User, List<ArchiveFile> Files);
+
 public sealed record ProgressDocument
 {
-    public const int CurrentSchemaVersion = 2;
+    public Dictionary<string, ArchivedPost> Archive { get; init; } = new(StringComparer.Ordinal);
+    public Dictionary<string, DownloadConfig> SingleTasks { get; init; } = new(StringComparer.Ordinal);
+    public int? MissingOffset { get; set; }
+    public bool Indexed { get; set; }
+
+    public Guid Session { get; set; }
+    public const int CurrentSchemaVersion = 3;
 
     [JsonPropertyName("schema_version")]
-    public int SchemaVersion { get; init; } = CurrentSchemaVersion;
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     [JsonPropertyName("config")]
     public DownloadConfig Config { get; set; } = new();
@@ -312,7 +352,8 @@ public sealed record ScrapeEvent(
     public static ScrapeEvent Author(string authorName) => new(ScrapeEventKind.AuthorResolved, AuthorName: authorName);
 }
 
-public sealed record ScrapeResult(DownloadTaskStatus Status, int CompletedPosts, int SkippedPosts, int DownloadedFiles, string? Error = null);
+public sealed record ScrapeResult(DownloadTaskStatus Status, int CompletedPosts, int SkippedPosts, int DownloadedFiles, string? Error = null,
+    int ExistingFiles = 0, int FailedFiles = 0, int? MissingOffset = null, int SkippedFiles = 0);
 public sealed record DownloadResult(bool Success, bool AlreadyExists, long BytesWritten, int Attempts = 1);
 public sealed record FileRetryEvent(string FileName, int FailedAttempt, int MaxAttempts, TimeSpan Delay, string Reason, int? StatusCode = null);
 public sealed record CorruptedFile(string Name, string Path, long Size);
@@ -329,5 +370,8 @@ public sealed record RepairFile(
     string OriginalName = "",
     string AuthorName = "",
     string AuthorBasePath = "");
-public sealed record RepairScanResult(string BasePath, IReadOnlyList<RepairFile> Files, int TotalCount, long TotalSize, int ScannedAuthorCount = 1);
+public record RepairScanResult(string BasePath, IReadOnlyList<RepairFile> Files, int TotalCount, long TotalSize, int ScannedAuthorCount = 1)
+{
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
 public sealed record RepairResult(int MatchedFiles, int RepairedFiles, int FailedFiles, int ProcessedAuthors = 1);

@@ -29,14 +29,14 @@ public sealed class KemonoRulesTests
     }
 
     [Fact]
-    public void DownloadTasks_DeduplicateMainAttachmentByName()
+    public void DownloadTasks_DeduplicateMainAttachmentByPath()
     {
         var post = new KemonoPost
         {
             File = new KemonoAttachment { Name = "one.jpg", Path = "/1.jpg" },
             Attachments =
             [
-                new KemonoAttachment { Name = "one.jpg", Path = "/1-copy.jpg" },
+                new KemonoAttachment { Name = "one.jpg", Path = "/1.jpg" },
                 new KemonoAttachment { Name = "two.png", Path = "/2.png" }
             ]
         };

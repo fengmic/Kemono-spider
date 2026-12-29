@@ -21,6 +21,13 @@ public partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _operationCancellation;
     private Task? _activeOperation;
     private bool _authorQueueRunnerActive;
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
+    private readonly CancellationTokenSource _shutdown = new();
+    private int _scanRevision;
+    private int _operationId;
+    [ObservableProperty] private bool _rememberQueue;
+    public string VersionLabel => $"v{typeof(MainViewModel).Assembly.GetName().Version?.ToString(3)}";
+
 
     public MainViewModel(
         IScraperService scraperService,
@@ -46,7 +53,16 @@ public partial class MainViewModel : ObservableObject
         Repair = new RepairViewModel();
         Repair.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName is nameof(RepairViewModel.SelectedMode) or nameof(RepairViewModel.IsBatchMode)) _lastScan = null;
+            if (args.PropertyName is nameof(RepairViewModel.SelectedMode) or nameof(RepairViewModel.IsBatchMode)
+                or nameof(RepairViewModel.BasePath) or nameof(RepairViewModel.FileSizeLimitKb))
+            {
+                _scanRevision++;
+                _lastScan = null;
+                Repair.CanRepair = Repair.CanViewMissingFiles = false;
+                Repair.CorruptedCount = 0;
+                ClearSelection();
+                if (!string.IsNullOrEmpty(Repair.BasePath)) Repair.ResultText = "条件已更改，请重新扫描";
+            }
             if (args.PropertyName is nameof(RepairViewModel.SelectedMode) or nameof(RepairViewModel.CanRepair)) RepairFilesCommand.NotifyCanExecuteChanged();
             if (args.PropertyName is nameof(RepairViewModel.SelectedMode) or nameof(RepairViewModel.CanViewMissingFiles)) ViewMissingFilesCommand.NotifyCanExecuteChanged();
         };
@@ -54,6 +70,18 @@ public partial class MainViewModel : ObservableObject
         Settings.Load(settingsStore.Current);
         ApplyDefaults(settingsStore.Current);
         ApplyWorkspace(settingsStore.Current.Workspace);
+        Resume.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ResumeViewModel.Config)) StartCommand.NotifyCanExecuteChanged();
+        };
+        AuthorQueue.CollectionChanged += (_, e) =>
+        {
+            if (e.OldItems != null) foreach (AuthorQueueItemViewModel item in e.OldItems) item.PropertyChanged -= QueueStatusChanged;
+            if (e.NewItems != null) foreach (AuthorQueueItemViewModel item in e.NewItems) item.PropertyChanged += QueueStatusChanged;
+            QueueChanged();
+        };
+        foreach (var item in AuthorQueue) item.PropertyChanged += QueueStatusChanged;
+        _initialized = true;
         AddLog("应用已启动，.NET 10 / WPF 原生模式。", LogLevel.Success);
     }
 
@@ -97,25 +125,40 @@ public partial class MainViewModel : ObservableObject
     {
         var path = _folderPicker.PickFolder("选择包含 download_progress.json 的作者目录", Resume.BasePath);
         if (path is null) return;
+        await LoadResumeAsync(path);
+        await SaveApplicationStateAsync();
+    }
+
+    private int _resumeRequest;
+    public async Task LoadResumeAsync(string path)
+    {
+        var request = ++_resumeRequest;
         Resume.BasePath = path;
+        Resume.TaskInfo = "正在读取进度文件…";
+        Resume.CompletedCount = Resume.TotalCount = 0;
+        Resume.Options.Clear();
+        Resume.Config = null;
         try
         {
             var document = await _progressStore.LoadAsync(Path.Combine(path, "download_progress.json"));
+            if (request != _resumeRequest || _shutdown.IsCancellationRequested) return;
+            Resume.Options.Add(document.Config);
+            foreach (var item in document.SingleTasks.Values.Where(c => c.PostUrl != document.Config.PostUrl))
+                Resume.Options.Add(item);
             Resume.Config = document.Config;
             Resume.CompletedCount = document.Records.Count;
-            Resume.TotalCount = document.Records.Count;
-            Resume.TaskInfo = document.Config.Mode == DownloadMode.Author
-                ? $"作者集合 · {document.Config.Service}/{document.Config.Username} · 已完成 {document.Records.Count} 个作品"
-                : $"单作品 · {document.Config.PostUrl} · 已完成 {document.Records.Count} 个作品";
+            Resume.TotalCount = Math.Max(document.Archive.Count, document.Records.Count);
+            Resume.TaskInfo = $"归档已完成 {document.Records.Count} 篇，找到 {Resume.Options.Count} 个可恢复任务" +
+                (document.MissingOffset is int offset ? $"，上次缺页偏移 {offset}，将重新核对分页" : "");
             AddLog("进度文件加载成功。", LogLevel.Success);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
         {
+            if (request != _resumeRequest || _shutdown.IsCancellationRequested) return;
             Resume.Config = null;
-            Resume.TaskInfo = error.Message;
-            AddLog($"进度文件加载失败：{error.Message}", LogLevel.Error);
+            Resume.TaskInfo = Friendly(error) + " 请重新选择进度目录。";
+            AddLog($"进度文件加载失败：{Friendly(error)}", LogLevel.Error);
         }
-        await SaveApplicationStateAsync();
     }
 
     [RelayCommand]
@@ -139,10 +182,14 @@ public partial class MainViewModel : ObservableObject
     {
         if (SelectedTabIndex == 0)
         {
-            if (TryAddAuthorQueueItem()) await SaveApplicationStateAsync();
+            if (!HasPending && !TryAddAuthorQueueItem()) return;
+            IsAuthorQueuePaused = false;
+            _ = RunAuthorQueueAsync();
+            await SaveApplicationStateAsync();
             return;
         }
 
+        if (ValidatePage?.Invoke(SelectedTabIndex) == false) return;
         DownloadConfig config;
         try
         {
@@ -151,13 +198,13 @@ public partial class MainViewModel : ObservableObject
         }
         catch (Exception error) when (error is ArgumentException or UriFormatException or InvalidOperationException)
         {
-            AddLog(error.Message, LogLevel.Error);
+            AddLog(Friendly(error), LogLevel.Error);
             return;
         }
 
-        await SaveApplicationStateAsync();
-
         IsBusy = true;
+        await SaveApplicationStateAsync();
+        if (_shutdown.IsCancellationRequested) { IsBusy = false; return; }
         Task.Title = config.Mode == DownloadMode.Author ? $"{config.Service} / {config.Username}" : config.PostUrl;
         Task.StatusText = "运行中";
         Task.ProgressPercent = 0;
@@ -165,17 +212,21 @@ public partial class MainViewModel : ObservableObject
         Task.IsIncremental = false;
         try
         {
-            var operation = _scraperService.StartAsync(config, new Progress<ScrapeEvent>(HandleScrapeEvent));
+            var id = ++_operationId;
+            var progress = new TaskProgress(e =>
+            {
+                if (id == _operationId) HandleScrapeEvent(e);
+            });
+            var operation = _scraperService.StartAsync(config, progress);
             _activeOperation = operation;
             StopCommand.NotifyCanExecuteChanged();
             var result = await operation;
-            Task.StatusText = result.Status switch
-            {
-                DownloadTaskStatus.Completed => "已完成",
-                DownloadTaskStatus.Stopped => "已停止",
-                DownloadTaskStatus.Failed => "失败",
-                _ => result.Status.ToString()
-            };
+            progress.Flush();
+            _operationId++;
+            Task.StatusText = StatusText(result.Status);
+            Task.DownloadedFiles = result.DownloadedFiles;
+            if (result.Status == DownloadTaskStatus.Completed) Task.ProgressPercent = 100;
+            Task.CurrentItem = result.Error ?? $"新下载 {result.DownloadedFiles}，已有 {result.ExistingFiles}，未选 {result.SkippedFiles}";
         }
         finally
         {
@@ -193,327 +244,9 @@ public partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void AddAuthorToQueue()
-    {
-        if (TryAddAuthorQueueItem()) _ = SaveApplicationStateAsync();
-    }
-
-    [RelayCommand]
-    private void ResumeAuthorQueue()
-    {
-        if (!IsAuthorQueuePaused) return;
-        IsAuthorQueuePaused = false;
-        AddLog("作者下载队列已继续。", LogLevel.Information);
-        _ = RunAuthorQueueAsync();
-    }
-
-    [RelayCommand]
-    private void RemoveAuthorQueueItem(AuthorQueueItemViewModel? item)
-    {
-        if (item is null || !item.IsPending) return;
-        AuthorQueue.Remove(item);
-        AddLog($"已从队列移除：{item.Title}", LogLevel.Information);
-    }
-
-    [RelayCommand]
-    private void ClearFinishedAuthorQueueItems()
-    {
-        foreach (var item in AuthorQueue.Where(item => !item.IsPending && item.StatusText != "运行中").ToArray()) AuthorQueue.Remove(item);
-    }
-
-    private bool TryAddAuthorQueueItem()
-    {
-        DownloadConfig config;
-        try
-        {
-            config = BuildAuthorConfig();
-            KemonoRules.Validate(config);
-        }
-        catch (Exception error) when (error is ArgumentException or UriFormatException or InvalidOperationException)
-        {
-            AddLog(error.Message, LogLevel.Error);
-            return false;
-        }
-
-        var item = new AuthorQueueItemViewModel(config);
-        AuthorQueue.Add(item);
-        AddLog($"已加入作者队列：{item.Title}（{config.Domain}）", LogLevel.Success);
-        if (IsBusy || _authorQueueRunnerActive) _ = ResolveQueueAuthorNameAsync(item);
-        else if (!IsAuthorQueuePaused) _ = RunAuthorQueueAsync();
-        return true;
-    }
-
-    private async Task ResolveQueueAuthorNameAsync(AuthorQueueItemViewModel item)
-    {
-        var authorName = await _scraperService.ResolveAuthorNameAsync(item.Config.Domain, item.Config.Username, item.Config.Service);
-        if (!string.IsNullOrWhiteSpace(authorName)) item.AuthorName = authorName;
-        else if (item.AuthorName == "正在获取作者名称...") item.AuthorName = "未获取到作者名称";
-    }
-
-    private async Task RunAuthorQueueAsync()
-    {
-        if (_authorQueueRunnerActive || IsBusy || IsAuthorQueuePaused) return;
-        _authorQueueRunnerActive = true;
-        IsBusy = true;
-        try
-        {
-            while (!IsAuthorQueuePaused)
-            {
-                var item = AuthorQueue.FirstOrDefault(candidate => candidate.IsPending);
-                if (item is null) break;
-                item.StatusText = "运行中";
-                item.CurrentItem = "正在准备作者任务";
-                Task.Title = item.Title;
-                Task.StatusText = "运行中";
-                Task.ProgressPercent = 0;
-                Task.DownloadedFiles = 0;
-                Task.IsIncremental = false;
-                AddLog($"开始队列任务：{item.Title}（{item.Config.Domain}）", LogLevel.Information);
-
-                var progress = new Progress<ScrapeEvent>(value =>
-                {
-                    HandleScrapeEvent(value);
-                    if (value.Kind == ScrapeEventKind.Progress)
-                    {
-                        item.ProgressPercent = value.Total > 0 ? value.Completed * 100d / value.Total : 0;
-                        item.CurrentItem = string.IsNullOrWhiteSpace(value.CurrentItem) ? "处理中" : value.CurrentItem;
-                    }
-                    else if (value.Kind == ScrapeEventKind.AuthorResolved && !string.IsNullOrWhiteSpace(value.AuthorName))
-                    {
-                        item.AuthorName = value.AuthorName;
-                    }
-                });
-                ScrapeResult result;
-                try
-                {
-                    var operation = _scraperService.StartAsync(item.Config, progress);
-                    _activeOperation = operation;
-                    StopCommand.NotifyCanExecuteChanged();
-                    result = await operation;
-                }
-                catch (Exception error) when (error is IOException or HttpRequestException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
-                {
-                    item.StatusText = "失败";
-                    item.CurrentItem = error.Message;
-                    AddLog($"队列任务失败 {item.Title}：{error.Message}", LogLevel.Error);
-                    continue;
-                }
-                finally
-                {
-                    _activeOperation = null;
-                }
-                if (result.Status == DownloadTaskStatus.Stopped)
-                {
-                    item.StatusText = "等待中";
-                    item.CurrentItem = "已停止，等待继续";
-                    IsAuthorQueuePaused = true;
-                    break;
-                }
-                item.StatusText = result.Status switch
-                {
-                    DownloadTaskStatus.Completed => "已完成",
-                    DownloadTaskStatus.Failed => "失败",
-                    _ => result.Status.ToString()
-                };
-                item.CurrentItem = result.Error ?? $"下载文件 {result.DownloadedFiles} 个";
-            }
-        }
-        finally
-        {
-            _activeOperation = null;
-            _authorQueueRunnerActive = false;
-            IsBusy = false;
-            if (!IsAuthorQueuePaused && AuthorQueue.Any(item => item.IsPending)) _ = RunAuthorQueueAsync();
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(CanRunSettingsOperation))]
-    private async Task SaveSettingsAsync()
-    {
-        try
-        {
-            var settings = Settings.Build() with { Workspace = BuildWorkspace() };
-            await _settingsStore.SaveAsync(settings);
-            _networkClientProvider.Rebuild();
-            Settings.Load(_settingsStore.Current);
-            ApplyDefaults(_settingsStore.Current);
-            Settings.StatusMessage = $"设置已保存，当前服务器：https://{_settingsStore.Current.Domain}";
-            AddLog($"全局设置已保存，服务器已切换至 {_settingsStore.Current.Domain}。", LogLevel.Success);
-        }
-        catch (Exception error) when (error is ArgumentException or IOException or InvalidOperationException)
-        {
-            Settings.StatusMessage = error.Message;
-            AddLog($"设置保存失败：{error.Message}", LogLevel.Error);
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(CanRunSettingsOperation))]
-    private void AddDomain()
-    {
-        var domain = KemonoRules.NormalizeDomain(Settings.NewDomain);
-        if (!KemonoRules.IsValidDomain(domain))
-        {
-            Settings.StatusMessage = "请输入有效域名，例如 kemono.party";
-            return;
-        }
-
-        if (!Settings.Domains.Contains(domain, StringComparer.OrdinalIgnoreCase)) Settings.Domains.Add(domain);
-        Settings.SelectedDomain = domain;
-        Settings.NewDomain = string.Empty;
-        Settings.StatusMessage = $"已添加 {domain}，保存设置后生效";
-    }
-
-    [RelayCommand(CanExecute = nameof(CanRunSettingsOperation))]
-    private void RemoveDomain()
-    {
-        var domain = Settings.SelectedDomain;
-        if (AppSettings.DefaultDomains.Contains(domain, StringComparer.OrdinalIgnoreCase))
-        {
-            Settings.StatusMessage = "默认域名不能删除";
-            return;
-        }
-
-        if (Settings.Domains.Remove(domain)) Settings.SelectedDomain = KemonoRules.DefaultDomain;
-        Settings.StatusMessage = $"已删除 {domain}，保存设置后生效";
-    }
-
-    [RelayCommand(CanExecute = nameof(CanRunSettingsOperation))]
-    private async Task ResetSettingsAsync()
-    {
-        if (!_dialogService.Confirm("确定恢复全部默认设置吗？", "恢复默认设置")) return;
-        await _settingsStore.SaveAsync(new AppSettings { Workspace = BuildWorkspace() });
-        Settings.Load(_settingsStore.Current);
-        _networkClientProvider.Rebuild();
-        ApplyDefaults(_settingsStore.Current);
-        Settings.StatusMessage = "已恢复默认设置";
-        AddLog("设置已恢复为默认值。", LogLevel.Information);
-    }
-
-    [RelayCommand(CanExecute = nameof(CanRunRepairOperation))]
-    private async Task ScanRepairAsync()
-    {
-        if (string.IsNullOrWhiteSpace(Repair.BasePath))
-        {
-            AddLog("请先选择修复路径。", LogLevel.Error);
-            return;
-        }
-        IsBusy = true;
-        _operationCancellation = new CancellationTokenSource();
-        StopCommand.NotifyCanExecuteChanged();
-        try
-        {
-            var mode = Repair.SelectedMode.Mode;
-            _lastScan = null;
-            Repair.CanRepair = false;
-            Repair.CanViewMissingFiles = false;
-            Repair.ResultText = mode == RepairScanMode.Missing ? "正在扫描缺失文件..." : "正在扫描损坏文件...";
-            var operation = Repair.IsBatchMode
-                ? _repairService.ScanBatchAsync(Repair.BasePath, Repair.FileSizeLimitKb, mode, _operationCancellation.Token)
-                : _repairService.ScanAsync(Repair.BasePath, Repair.FileSizeLimitKb, mode, _operationCancellation.Token);
-            _activeOperation = operation;
-            _lastScan = await operation;
-            Repair.CorruptedCount = _lastScan.Files.Count;
-            Repair.CanRepair = _lastScan.Files.Count > 0;
-            Repair.CanViewMissingFiles = mode == RepairScanMode.Missing;
-            RepairFilesCommand.NotifyCanExecuteChanged();
-            ViewMissingFilesCommand.NotifyCanExecuteChanged();
-            var label = mode == RepairScanMode.Missing ? "缺失" : "疑似损坏";
-            var authorSummary = Repair.IsBatchMode ? $"，作者 {_lastScan.ScannedAuthorCount} 个" : string.Empty;
-            Repair.ResultText = $"应有附件 {_lastScan.TotalCount} 个，{label} {_lastScan.Files.Count} 个{authorSummary}，本地大小 {_lastScan.TotalSize / 1024d / 1024d:F2} MB";
-            AddLog($"扫描完成，发现 {_lastScan.Files.Count} 个{label}文件{authorSummary}。", _lastScan.Files.Count > 0 ? LogLevel.Warning : LogLevel.Success);
-        }
-        catch (OperationCanceledException)
-        {
-            Repair.ResultText = "扫描已停止";
-            AddLog("扫描已停止。", LogLevel.Warning);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
-        {
-            Repair.ResultText = error.Message;
-            AddLog($"扫描失败：{error.Message}", LogLevel.Error);
-        }
-        finally
-        {
-            _operationCancellation.Dispose();
-            _operationCancellation = null;
-            _activeOperation = null;
-            IsBusy = false;
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(CanViewMissingFiles))]
-    private void ViewMissingFiles()
-    {
-        if (_lastScan is null || !Repair.IsMissingMode) return;
-        _dialogService.ShowMissingFiles(_lastScan);
-    }
-
-    [RelayCommand(CanExecute = nameof(CanRepair))]
-    private async Task RepairFilesAsync()
-    {
-        if (_lastScan is null || _lastScan.Files.Count == 0) return;
-        var mode = Repair.SelectedMode.Mode;
-        var actionText = mode == RepairScanMode.Missing ? "补足" : "删除并重新下载";
-        if (!_dialogService.Confirm($"将{actionText} {_lastScan.Files.Count} 个文件，是否继续？", Repair.RepairButtonText)) return;
-        IsBusy = true;
-        _operationCancellation = new CancellationTokenSource();
-        StopCommand.NotifyCanExecuteChanged();
-        Task.Title = mode == RepairScanMode.Missing ? "缺失文件补足" : "损坏文件修复";
-        Task.StatusText = "运行中";
-        try
-        {
-            var operation = Repair.IsBatchMode
-                ? _repairService.RepairBatchAsync(Repair.BasePath, Repair.FileSizeLimitKb, Repair.Concurrent, mode, mode == RepairScanMode.Missing && Repair.UseThumbnail, new Progress<ScrapeEvent>(HandleScrapeEvent), _operationCancellation.Token)
-                : _repairService.RepairAsync(Repair.BasePath, Repair.FileSizeLimitKb, Repair.Concurrent, mode, mode == RepairScanMode.Missing && Repair.UseThumbnail, new Progress<ScrapeEvent>(HandleScrapeEvent), _operationCancellation.Token);
-            _activeOperation = operation;
-            var result = await operation;
-            if (mode == RepairScanMode.Missing && _lastScan is not null)
-            {
-                var remainingFiles = _lastScan.Files
-                    .Where(file => !File.Exists(file.Path) || new FileInfo(file.Path).Length == 0)
-                    .ToArray();
-                _lastScan = _lastScan with { Files = remainingFiles };
-                Repair.CorruptedCount = remainingFiles.Length;
-                Repair.CanRepair = remainingFiles.Length > 0;
-                Repair.CanViewMissingFiles = true;
-            }
-            else
-            {
-                Repair.CanRepair = false;
-                Repair.CanViewMissingFiles = false;
-            }
-            Repair.ResultText = $"修复完成：成功 {result.RepairedFiles}，失败 {result.FailedFiles}，匹配 {result.MatchedFiles}";
-            RepairFilesCommand.NotifyCanExecuteChanged();
-            ViewMissingFilesCommand.NotifyCanExecuteChanged();
-            Task.StatusText = result.FailedFiles == 0 ? "已完成" : "部分完成";
-            AddLog(Repair.ResultText, result.FailedFiles == 0 ? LogLevel.Success : LogLevel.Warning);
-        }
-        catch (OperationCanceledException)
-        {
-            Repair.ResultText = "修复已停止";
-            Task.StatusText = "已停止";
-            AddLog("修复任务已停止。", LogLevel.Warning);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or HttpRequestException or ArgumentException or InvalidOperationException)
-        {
-            Repair.ResultText = error.Message;
-            Task.StatusText = "失败";
-            AddLog($"修复失败：{error.Message}", LogLevel.Error);
-        }
-        finally
-        {
-            _operationCancellation.Dispose();
-            _operationCancellation = null;
-            _activeOperation = null;
-            IsBusy = false;
-        }
-    }
-
-    [RelayCommand]
     private void ClearLogs()
     {
         Logs.Clear();
-        AddLog("日志已清空。", LogLevel.Information);
     }
 
     private DownloadConfig BuildSelectedConfig() => SelectedTabIndex switch
@@ -578,6 +311,16 @@ public partial class MainViewModel : ObservableObject
         };
     }
 
+    private static string StatusText(DownloadTaskStatus status) => status switch
+    {
+        DownloadTaskStatus.Running => "运行中",
+        DownloadTaskStatus.Completed => "已完成",
+        DownloadTaskStatus.Stopped => "已停止",
+        DownloadTaskStatus.Failed => "失败",
+        DownloadTaskStatus.Partial => "部分完成",
+        _ => "空闲"
+    };
+
     private void HandleScrapeEvent(ScrapeEvent value)
     {
         switch (value.Kind)
@@ -591,14 +334,7 @@ public partial class MainViewModel : ObservableObject
                 Task.DownloadedFiles = value.DownloadedFiles;
                 break;
             case ScrapeEventKind.Status:
-                Task.StatusText = value.Status switch
-                {
-                    DownloadTaskStatus.Running => "运行中",
-                    DownloadTaskStatus.Completed => "已完成",
-                    DownloadTaskStatus.Stopped => "已停止",
-                    DownloadTaskStatus.Failed => "失败",
-                    _ => "空闲"
-                };
+                Task.StatusText = StatusText(value.Status);
                 break;
             case ScrapeEventKind.Incremental:
                 Task.IsIncremental = true;
@@ -622,6 +358,19 @@ public partial class MainViewModel : ObservableObject
 
     private void ApplyWorkspace(WorkspaceSettings workspace)
     {
+        RememberQueue = workspace.RememberQueue;
+        if (RememberQueue)
+        {
+            foreach (var saved in workspace.PendingQueue ?? [])
+            {
+                if (saved?.Config is not { Mode: DownloadMode.Author } config) continue;
+                try { KemonoRules.Validate(config); }
+                catch (ArgumentException) { continue; }
+                AuthorQueue.Add(new AuthorQueueItemViewModel(config with { ForceFresh = saved.ForceFresh })
+                    { AuthorName = "等待恢复" });
+            }
+            IsAuthorQueuePaused = AuthorQueue.Count > 0;
+        }
         SelectedTabIndex = Math.Clamp(workspace.SelectedTab, 0, 4);
         Author.Service = Author.Services.Contains(workspace.AuthorService) ? workspace.AuthorService : "fanbox";
         Author.Domain = Settings.Domains.Contains(workspace.AuthorDomain, StringComparer.OrdinalIgnoreCase) ? workspace.AuthorDomain : _settingsStore.Current.Domain;
@@ -640,13 +389,19 @@ public partial class MainViewModel : ObservableObject
         Repair.BasePath = workspace.RepairPath;
         Repair.FileSizeLimitKb = Math.Clamp(workspace.RepairSizeLimitKb, 1, 10000);
         Repair.Concurrent = Math.Clamp(workspace.RepairConcurrent, 1, 20);
-        Repair.SelectedMode = Repair.Modes.First(mode => mode.Mode == workspace.RepairScanMode);
+        Repair.SelectedMode = Repair.Modes.FirstOrDefault(mode => mode.Mode == workspace.RepairScanMode) ?? Repair.Modes[0];
         Repair.UseThumbnail = workspace.RepairUseThumbnail;
         Repair.IsBatchMode = workspace.RepairBatchMode;
     }
 
-    private WorkspaceSettings BuildWorkspace() => new()
+    private WorkspaceSettings BuildWorkspace(AppSettings? committed) => new()
     {
+        Theme = committed is null ? _settingsStore.Current.Workspace.Theme : committed.Workspace.Theme,
+        Compact = (committed ?? _settingsStore.Current).Workspace.Compact,
+        UiFontSize = (committed ?? _settingsStore.Current).Workspace.UiFontSize,
+        RememberQueue = RememberQueue,
+        PendingQueue = RememberQueue ? AuthorQueue.Where(x => x.IsPending || x.StatusText == "运行中")
+            .Select(x => new QueuedTask(x.Config, x.IsPending && x.Config.ForceFresh)).ToArray() : [],
         SelectedTab = SelectedTabIndex,
         AuthorService = Author.Service,
         AuthorDomain = Author.Domain,
@@ -670,8 +425,17 @@ public partial class MainViewModel : ObservableObject
         RepairBatchMode = Repair.IsBatchMode
     };
 
+    partial void OnRememberQueueChanged(bool value)
+    {
+        if (_initialized) _ = SaveApplicationStateAsync();
+    }
+
+    private bool _initialized;
+
     private void AddLog(string message, LogLevel level)
     {
+        if (level != LogLevel.Information && (!IsBusy || level == LogLevel.Error || message.StartsWith("扫描完成") || message.StartsWith("修复完成")))
+            Notice?.Invoke(message, level);
         Logs.Add(new LogEntryViewModel(DateTimeOffset.Now, message, level));
         while (Logs.Count > 500) Logs.RemoveAt(0);
     }
@@ -680,28 +444,34 @@ public partial class MainViewModel : ObservableObject
     {
         try
         {
+            _shutdown.Cancel();
+            IsAuthorQueuePaused = true;
             _operationCancellation?.Cancel();
+            var operation = _activeOperation;
             await _scraperService.StopAsync();
-            if (_activeOperation is not null) await _activeOperation;
+            if (operation is not null) await operation;
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (e is OperationCanceledException or IOException or UnauthorizedAccessException or ArgumentException)
         {
+            AddLog(e.Message, LogLevel.Warning);
         }
+    }
+
+    private async Task PersistAsync(AppSettings? committed)
+    {
+        await _saveGate.WaitAsync();
+        try
+        {
+            await _settingsStore.SaveAsync((committed ?? _settingsStore.Current) with { Workspace = BuildWorkspace(committed) });
+        }
+        finally { _saveGate.Release(); }
     }
 
     public async Task SaveApplicationStateAsync()
     {
-        var workspace = BuildWorkspace();
         try
         {
-            try
-            {
-                await _settingsStore.SaveAsync(Settings.Build() with { Workspace = workspace });
-            }
-            catch (ArgumentException)
-            {
-                await _settingsStore.SaveAsync(_settingsStore.Current with { Workspace = workspace });
-            }
+            await PersistAsync(null);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -709,7 +479,7 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private bool CanStart() => !IsBusy && SelectedTabIndex is >= 0 and <= 2;
+    private bool CanStart() => !IsBusy && (SelectedTabIndex is 0 or 1 || SelectedTabIndex == 2 && Resume.HasTask);
     private bool CanStop() => IsBusy && (_scraperService.IsRunning || _operationCancellation is not null);
     private bool CanRunRepairOperation() => !IsBusy;
     private bool CanRepair() => !IsBusy && Repair.CanRepair;
@@ -727,8 +497,26 @@ public partial class MainViewModel : ObservableObject
         ResetSettingsCommand.NotifyCanExecuteChanged();
         AddDomainCommand.NotifyCanExecuteChanged();
         RemoveDomainCommand.NotifyCanExecuteChanged();
-        if (!value && !_authorQueueRunnerActive && !IsAuthorQueuePaused && AuthorQueue.Any(item => item.IsPending)) _ = RunAuthorQueueAsync();
+        QueueChanged();
     }
 
-    partial void OnSelectedTabIndexChanged(int value) => StartCommand.NotifyCanExecuteChanged();
+    partial void OnSelectedTabIndexChanged(int value)
+    {
+        StartCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(StartLabel));
+    }
+
+    public Func<int, bool>? ValidatePage { get; set; }
+    public event Action<string, LogLevel>? Notice;
+    public event Action? SettingsApplied;
+    public static string Friendly(Exception error)
+    {
+        var text = error.Message;
+        if (error is ArgumentException { ParamName: { Length: > 0 } name })
+        {
+            var i = text.LastIndexOf(name, StringComparison.Ordinal);
+            if (i > 0 && text.LastIndexOf('(', i) is var open && open > 0) text = text[..open].TrimEnd();
+        }
+        return text.Split('\n')[0].Trim();
+    }
 }

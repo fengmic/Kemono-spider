@@ -74,6 +74,8 @@ public sealed class AuthorQueueTests
         viewModel.Author.Username = "first";
 
         viewModel.AddAuthorToQueueCommand.Execute(null);
+        Assert.Empty(scraper.Started);
+        await viewModel.StartCommand.ExecuteAsync(null);
         await WaitUntilAsync(() => scraper.Started.Count == 1);
         viewModel.Author.Domain = "pawchive.pw";
         viewModel.Author.Username = "second";
@@ -94,6 +96,127 @@ public sealed class AuthorQueueTests
         await WaitUntilAsync(() => !viewModel.IsBusy);
 
         Assert.Equal(["已完成", "已完成"], viewModel.AuthorQueue.Select(item => item.StatusText).ToArray());
+    }
+
+    [Fact]
+    public async Task SavedQueueRestartsPausedAndAutoSaveIgnoresProxyDraft()
+    {
+        using var directory = new TemporaryDirectory();
+        var settings = new SettingsStore(directory.Path);
+        await settings.InitializeAsync();
+        using var provider = new StubNetworkClientProvider(new HttpClient());
+        var scraper = new ControlledScraperService();
+        MainViewModel Create(ISettingsStore store) => new(scraper, new NoopRepairService(), new ProgressStore(),
+            store, provider, new NoopFolderPicker(), new NoopDialogService());
+        var vm = Create(settings);
+        vm.Settings.ProxyHost = "draft.example";
+        vm.RememberQueue = true;
+        vm.IsAuthorQueuePaused = true;
+        vm.Author.SavePath = directory.Path;
+        vm.Author.Username = "a";
+        vm.AddAuthorToQueueCommand.Execute(null);
+        vm.Author.Username = "b";
+        vm.AddAuthorToQueueCommand.Execute(null);
+        await vm.SaveApplicationStateAsync();
+        var restored = new SettingsStore(directory.Path);
+        await restored.InitializeAsync();
+        var next = Create(restored);
+        Assert.Equal("", next.Settings.ProxyHost);
+        Assert.True(next.IsAuthorQueuePaused);
+        Assert.Equal(["a", "b"], next.AuthorQueue.Select(q => q.Config.Username).ToArray());
+        Assert.Empty(scraper.Started);
+        next.RememberQueue = false;
+        await next.SaveApplicationStateAsync();
+        Assert.Empty(restored.Current.Workspace.PendingQueue);
+    }
+
+    [Fact]
+    public async Task ShutdownDrainsActiveQueueWithoutStartingNextAuthor()
+    {
+        using var provider = new StubNetworkClientProvider(new HttpClient());
+        var scraper = new ControlledScraperService();
+        var vm = new MainViewModel(scraper, new NoopRepairService(), new ProgressStore(), new StubSettingsStore(),
+            provider, new NoopFolderPicker(), new NoopDialogService());
+        vm.Author.SavePath = Path.GetTempPath();
+        vm.Author.Username = "one";
+        vm.AddAuthorToQueueCommand.Execute(null);
+        await vm.StartCommand.ExecuteAsync(null);
+        vm.Author.Username = "two";
+        vm.AddAuthorToQueueCommand.Execute(null);
+        await vm.ShutdownAsync();
+        await WaitUntilAsync(() => !vm.IsBusy);
+        Assert.Single(scraper.Started);
+        Assert.True(vm.IsAuthorQueuePaused);
+    }
+
+    [Fact]
+    public async Task PendingQueueCanReorderPauseAndRemoveWithoutImplicitExecution()
+    {
+        using var provider = new StubNetworkClientProvider(new HttpClient());
+        var scraper = new ControlledScraperService();
+        var vm = new MainViewModel(scraper, new NoopRepairService(), new ProgressStore(), new StubSettingsStore(),
+            provider, new NoopFolderPicker(), new NoopDialogService());
+        vm.Author.SavePath = Path.GetTempPath();
+        foreach (var id in new[] { "1", "2", "3" })
+        {
+            vm.Author.Username = id;
+            vm.AddAuthorToQueueCommand.Execute(null);
+        }
+        vm.Reorder(vm.AuthorQueue[2], vm.AuthorQueue[0]);
+        Assert.Empty(scraper.Started);
+        await vm.StartCommand.ExecuteAsync(null);
+        Assert.Equal("3", Assert.Single(scraper.Started).Username);
+        vm.PauseQueueCommand.Execute(null);
+        scraper.CompleteCurrent();
+        await WaitUntilAsync(() => !vm.IsBusy);
+        Assert.Single(scraper.Started);
+        vm.TogglePendingCommand.Execute(null);
+        vm.RemoveMarkedCommand.Execute(null);
+        Assert.False(vm.HasPending);
+        Assert.Equal("已完成", Assert.Single(vm.AuthorQueue).StatusText);
+    }
+
+    [Fact]
+    public async Task ResumeOnlyStartsAfterValidProgressAndClearsStaleState()
+    {
+        using var dir = new TemporaryDirectory();
+        using var provider = new StubNetworkClientProvider(new HttpClient());
+        var progress = new ProgressStore();
+        var vm = new MainViewModel(new ControlledScraperService(), new NoopRepairService(), progress, new StubSettingsStore(),
+            provider, new NoopFolderPicker(), new NoopDialogService()) { SelectedTabIndex = 2 };
+        Assert.False(vm.StartCommand.CanExecute(null));
+        await progress.SaveAsync(Path.Combine(dir.Path, "download_progress.json"), new ProgressDocument
+        {
+            Config = new DownloadConfig { Username = "abc", SavePath = dir.Path }
+        });
+        await vm.LoadResumeAsync(dir.Path);
+        Assert.True(vm.StartCommand.CanExecute(null));
+        Assert.Contains("abc", vm.Resume.Config!.Label);
+        await vm.LoadResumeAsync(Path.Combine(dir.Path, "not-found"));
+        Assert.False(vm.StartCommand.CanExecute(null));
+        Assert.Empty(vm.Resume.Options);
+    }
+
+    [Fact]
+    public void AuthorUrlAndErrorMessagesUseDisplayValues()
+    {
+        var parsed = KemonoRules.ParseAuthorUrl("https://kemono.cr/fanbox/user/12345/?o=1", []);
+        Assert.Equal(("fanbox", "12345", "kemono.cr"), parsed);
+        Assert.Throws<ArgumentException>(() => KemonoRules.ParseAuthorUrl("https://example.org/fanbox/user/1", []));
+        Assert.Throws<ArgumentException>(() => KemonoRules.ParseAuthorUrl("https://kemono.cr/fanbox/user/1/post/2", []));
+        Assert.Equal("错误", MainViewModel.Friendly(new ArgumentException("错误", "input")));
+    }
+
+    [Fact]
+    public void MissingFileFilterRetainsHiddenSelections()
+    {
+        var files = new[] { new RepairFile("a", "a", 0, true, "1"), new RepairFile("b", "b", 0, true, "2") };
+        var dialog = new MissingFilesViewModel(new RepairScanResult("", files, 2, 0));
+        dialog.Filter("a");
+        Assert.Single(dialog.Groups);
+        dialog.MarkVisible(false);
+        dialog.Filter("");
+        Assert.Same(files[1], Assert.Single(dialog.Selected));
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -153,6 +276,6 @@ public sealed class AuthorQueueTests
     private sealed class NoopDialogService : IUserDialogService
     {
         public bool Confirm(string message, string title) => true;
-        public void ShowMissingFiles(RepairScanResult scan) { }
+        public IReadOnlyList<RepairFile>? ShowMissingFiles(RepairScanResult scan, IReadOnlyList<RepairFile>? selected) => null;
     }
 }

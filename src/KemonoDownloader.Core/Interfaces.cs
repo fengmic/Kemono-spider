@@ -57,3 +57,10 @@ public interface IRepairService
 
 public sealed class LegacyProgressFormatException(string message) : IOException(message);
 public sealed class InvalidProgressFormatException(string message, Exception? innerException = null) : IOException(message, innerException);
+
+public interface IConfirmedRepairService : IRepairService
+{
+    RepairScanResult SelectFiles(RepairScanResult scan, IReadOnlyList<RepairFile> selected);
+    Task<RepairResult> RepairConfirmedAsync(RepairScanResult scan, int concurrent, bool useThumbnail,
+        IProgress<ScrapeEvent>? progress = null, CancellationToken cancellationToken = default);
+}

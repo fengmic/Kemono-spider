@@ -24,29 +24,35 @@ public sealed class WindowStateStore
             var screen = FindScreen(state.Left * scale, state.Top * scale) ?? FormsScreen.PrimaryScreen;
             if (screen is null) return;
 
-            var workLeft = screen.WorkingArea.Left / scale;
-            var workTop = screen.WorkingArea.Top / scale;
-            var workWidth = screen.WorkingArea.Width / scale;
-            var workHeight = screen.WorkingArea.Height / scale;
-
-            // 工作区比最小尺寸还小时以工作区为准：装得进屏幕优先于可读。
-            window.MinWidth = Math.Min(window.MinWidth, workWidth);
-            window.MinHeight = Math.Min(window.MinHeight, workHeight);
-            var width = Math.Clamp(state.Width, window.MinWidth, workWidth);
-            var height = Math.Clamp(state.Height, window.MinHeight, workHeight);
+            var area = screen.WorkingArea;
+            var fit = Fit(area, scale, state.Left, state.Top, state.Width, state.Height, window.MinWidth, window.MinHeight);
+            window.MinWidth = Math.Min(window.MinWidth, fit.Width);
+            window.MinHeight = Math.Min(window.MinHeight, fit.Height);
 
             // 尺寸变化会触发一次布局，把 Left/Top 回写成改动前的值，因此先让布局落定再定位。
-            window.Width = width;
-            window.Height = height;
+            window.Width = fit.Width;
+            window.Height = fit.Height;
             window.UpdateLayout();
-            window.Left = Math.Clamp(state.Left, workLeft, workLeft + workWidth - width);
-            window.Top = Math.Clamp(state.Top, workTop, workTop + workHeight - height);
+            window.Left = fit.Left;
+            window.Top = fit.Top;
 
             if (state.IsMaximized) window.WindowState = WindowState.Maximized;
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
         {
         }
+    }
+
+    internal static Rect Fit(System.Drawing.Rectangle area, double scale, double left, double top,
+        double width, double height, double minWidth, double minHeight)
+    {
+        var x = area.Left / scale;
+        var y = area.Top / scale;
+        var w = area.Width / scale;
+        var h = area.Height / scale;
+        width = Math.Clamp(width, Math.Min(minWidth, w), w);
+        height = Math.Clamp(height, Math.Min(minHeight, h), h);
+        return new Rect(Math.Clamp(left, x, x + (w - width)), Math.Clamp(top, y, y + (h - height)), width, height);
     }
 
     private static FormsScreen? FindScreen(double left, double top)

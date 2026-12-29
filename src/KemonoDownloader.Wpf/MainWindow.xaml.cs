@@ -20,12 +20,21 @@ public partial class MainWindow : Window
     private readonly MainViewModel _viewModel;
     private bool _shutdownCompleted;
     private bool _logScrollPending;
+    private bool _followLogs = true;
+    private bool _closing;
+
+    private void LogScrollChanged(object sender, System.Windows.Controls.ScrollChangedEventArgs e)
+    {
+        if (e.ExtentHeightChange == 0 && e.VerticalChange != 0)
+            _followLogs = e.VerticalOffset + e.ViewportHeight >= e.ExtentHeight - 0.5;
+    }
 
     public MainWindow(MainViewModel viewModel, WindowStateStore windowStateStore)
     {
         InitializeComponent();
-        DataContext = viewModel;
         _viewModel = viewModel;
+        DataContext = viewModel;
+        ConnectWorkspace();
         _windowStateStore = windowStateStore;
         StateChanged += (_, _) => UpdateMaximizeButton();
         viewModel.Logs.CollectionChanged += ScrollLogsToEnd;
@@ -145,12 +154,13 @@ public partial class MainWindow : Window
 
     private void ScrollLogsToEnd(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (_logScrollPending) return;
+        if (e.Action == NotifyCollectionChangedAction.Reset) _followLogs = true;
+        if (_logScrollPending || !_followLogs) return;
         _logScrollPending = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             _logScrollPending = false;
-            if (LogList.Items.Count > 0) LogList.ScrollIntoView(LogList.Items[^1]);
+            if (_followLogs && LogList.Items.Count > 0) LogList.ScrollIntoView(LogList.Items[^1]);
         });
     }
 
@@ -159,7 +169,11 @@ public partial class MainWindow : Window
         if (!_shutdownCompleted)
         {
             e.Cancel = true;
-            if (_viewModel.IsBusy) await _viewModel.ShutdownAsync();
+            if (_closing) return;
+            _closing = true;
+            IsEnabled = false;
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            await _viewModel.ShutdownAsync();
             await _viewModel.SaveApplicationStateAsync();
             _shutdownCompleted = true;
             Close();

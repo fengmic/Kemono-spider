@@ -12,7 +12,11 @@ internal static class Probe
         var app = new Application();
         app.Resources.MergedDictionaries.Add(new ResourceDictionary
         {
-            Source = new Uri("pack://application:,,,/MotionProbe;component/Themes/AnimeTheme.xaml")
+            Source = new Uri("pack://application:,,,/KemonoDownloader;component/Themes/AnimeTheme.xaml")
+        });
+        app.Resources.MergedDictionaries[0].MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri("pack://application:,,,/KemonoDownloader;component/Themes/Animations.xaml")
         });
         Console.WriteLine("dictionaries loaded: " + app.Resources.MergedDictionaries.Count);
         Console.WriteLine("ExpanderStyle: " + app.Resources.Contains("ExpanderStyle"));

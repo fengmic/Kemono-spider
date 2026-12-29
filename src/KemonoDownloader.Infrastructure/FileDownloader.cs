@@ -19,12 +19,17 @@ public sealed class FileDownloader(
 
     public async Task<DownloadResult> DownloadAsync(Uri uri, string domain, string destinationPath, TimeSpan timeout, bool overwrite, CancellationToken cancellationToken)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+        KemonoRules.ValidateSource(uri, domain);
+        var dir = Path.GetDirectoryName(destinationPath)!;
+        Directory.CreateDirectory(dir);
+        foreach (var suffix in new[] { "", ".part", ".part.meta.json", ".part.meta.json.tmp" })
+            ArchivePath.Child(dir, Path.GetFileName(destinationPath) + suffix);
         if (!overwrite && File.Exists(destinationPath) && new FileInfo(destinationPath).Length > 0)
         {
             return new DownloadResult(true, true, 0);
         }
 
+        var original = Fingerprint(destinationPath);
         var partPath = $"{destinationPath}.part";
         var metadataPath = $"{partPath}.meta.json";
         var metadata = await LoadMetadataAsync(uri, partPath, metadataPath, cancellationToken);
@@ -36,7 +41,7 @@ public sealed class FileDownloader(
             var beforeLength = GetLength(partPath);
             try
             {
-                var result = await DownloadOnceAsync(uri, domain, destinationPath, partPath, metadataPath, metadata, timeout, cancellationToken);
+                var result = await DownloadOnceAsync(uri, domain, destinationPath, partPath, metadataPath, metadata, original, timeout, cancellationToken);
                 RequestSucceeded?.Invoke();
                 return result with { Attempts = attempt };
             }
@@ -55,14 +60,14 @@ public sealed class FileDownloader(
 
                 var statusCode = error is HttpRequestException requestError ? requestError.StatusCode : null;
                 if (statusCode == HttpStatusCode.TooManyRequests) RateLimited?.Invoke();
-                if (consecutiveNoProgress >= 2)
+                if (consecutiveNoProgress >= 2 && IsTransient(error))
                 {
                     throw new DownloadNoProgressException("连续两次下载尝试没有收到任何新数据。", error);
                 }
                 if (!IsTransient(error) || attempt >= maxAttempts) throw;
 
                 metadata = await ReconcileMetadataAsync(uri, partPath, metadataPath, metadata, cancellationToken);
-                var delay = backoffFactory?.Invoke(attempt) ?? KemonoApiClient.GetBackoff(attempt);
+                var delay = backoffFactory?.Invoke(attempt) ?? (error as RetryableResponseException)?.Delay ?? KemonoApiClient.GetBackoff(attempt);
                 Retrying?.Invoke(new FileRetryEvent(
                     Path.GetFileName(destinationPath),
                     attempt,
@@ -84,6 +89,7 @@ public sealed class FileDownloader(
         string partPath,
         string metadataPath,
         PartialDownloadMetadata metadata,
+        (long Size, DateTime LastWrite)? original,
         TimeSpan idleTimeout,
         CancellationToken cancellationToken,
         bool allowResume = true)
@@ -97,7 +103,7 @@ public sealed class FileDownloader(
         if (resumeOffset > 0)
         {
             request.Headers.Range = new RangeHeaderValue(resumeOffset, null);
-            if (EntityTagHeaderValue.TryParse(metadata.ETag, out var entityTag))
+            if (EntityTagHeaderValue.TryParse(metadata.ETag, out var entityTag) && !entityTag.IsWeak)
             {
                 request.Headers.IfRange = new RangeConditionHeaderValue(entityTag);
             }
@@ -110,17 +116,22 @@ public sealed class FileDownloader(
         using var response = await SendForHeadersAsync(request, cancellationToken);
         if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && resumeOffset > 0)
         {
-            var rangeTotalLength = response.Content.Headers.ContentRange?.Length ?? metadata.TotalLength;
-            if (rangeTotalLength.HasValue && resumeOffset == rangeTotalLength.Value)
+            var rangeTotalLength = response.Content.Headers.ContentRange?.Length;
+            if (rangeTotalLength.HasValue && resumeOffset == rangeTotalLength.Value &&
+                metadata.TotalLength == rangeTotalLength && MatchesVersion(metadata, response))
             {
-                PromoteCompletedPart(partPath, metadataPath, destinationPath);
+                cancellationToken.ThrowIfCancellationRequested();
+                PromoteCompletedPart(partPath, metadataPath, destinationPath, original);
                 return new DownloadResult(true, false, resumeOffset);
             }
 
             ResetPartial(partPath, metadataPath);
-            return await DownloadOnceAsync(uri, domain, destinationPath, partPath, metadataPath, PartialDownloadMetadata.Create(uri), idleTimeout, cancellationToken, false);
+            response.Dispose();
+            return await DownloadOnceAsync(uri, domain, destinationPath, partPath, metadataPath, PartialDownloadMetadata.Create(uri), original, idleTimeout, cancellationToken, false);
         }
 
+        if (KemonoApiClient.Transient(response.StatusCode))
+            throw new RetryableResponseException(response.StatusCode, response.Headers.RetryAfter is null ? null : KemonoApiClient.RetryDelay(response, 1));
         response.EnsureSuccessStatusCode();
         try
         {
@@ -133,11 +144,17 @@ public sealed class FileDownloader(
         }
 
         var append = resumeOffset > 0 && response.StatusCode == HttpStatusCode.PartialContent;
-        var validatorChanged = append && ValidatorChanged(metadata, response);
-        if (append && (response.Content.Headers.ContentRange?.From != resumeOffset || validatorChanged))
+        var range = response.Content.Headers.ContentRange;
+        if (!append && response.StatusCode == HttpStatusCode.PartialContent)
+            throw new InvalidDownloadContentException("服务器异常返回部分内容。");
+        if (append && (range is not { Unit: "bytes", Length: > 0 } || range.From != resumeOffset ||
+            range.To != range.Length - 1 || (metadata.TotalLength.HasValue && metadata.TotalLength != range.Length) ||
+            (response.Content.Headers.ContentLength is long length && length != range.Length - resumeOffset) ||
+            !MatchesVersion(metadata, response)))
         {
             ResetPartial(partPath, metadataPath);
-            return await DownloadOnceAsync(uri, domain, destinationPath, partPath, metadataPath, PartialDownloadMetadata.Create(uri), idleTimeout, cancellationToken, false);
+            response.Dispose();
+            return await DownloadOnceAsync(uri, domain, destinationPath, partPath, metadataPath, PartialDownloadMetadata.Create(uri), original, idleTimeout, cancellationToken, false);
         }
         if (resumeOffset > 0 && !append)
         {
@@ -145,8 +162,7 @@ public sealed class FileDownloader(
             resumeOffset = 0;
         }
 
-        var totalLength = response.Content.Headers.ContentRange?.Length ??
-            (response.Content.Headers.ContentLength.HasValue ? resumeOffset + response.Content.Headers.ContentLength.Value : metadata.TotalLength);
+        var totalLength = append ? range!.Length : response.Content.Headers.ContentLength;
         metadata = new PartialDownloadMetadata
         {
             Url = uri.AbsoluteUri,
@@ -160,6 +176,7 @@ public sealed class FileDownloader(
 
         var settings = settingsStore.Current;
         var hardTimeout = DownloadWatchdog.CalculateHardTimeout(destinationPath, totalLength, settings);
+        var startTimestamp = _timeProvider.GetTimestamp();
         var watchdog = new DownloadWatchdog(
             _timeProvider.GetUtcNow(),
             hardTimeout,
@@ -183,7 +200,17 @@ public sealed class FileDownloader(
 
         while (true)
         {
-            var read = await ReadWithIdleTimeoutAsync(input, buffer, idleTimeout, cancellationToken);
+            var remaining = hardTimeout - _timeProvider.GetElapsedTime(startTimestamp);
+            if (remaining <= TimeSpan.Zero) throw new DownloadHardTimeoutException("已达到下载总时长上限。");
+            int read;
+            try
+            {
+                read = await ReadWithIdleTimeoutAsync(input, buffer, remaining < idleTimeout ? remaining : idleTimeout, cancellationToken);
+            }
+            catch (DownloadIdleTimeoutException) when (remaining <= idleTimeout)
+            {
+                throw new DownloadHardTimeoutException("已达到下载总时长上限。");
+            }
             if (read == 0) break;
             await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
             downloaded += read;
@@ -208,22 +235,23 @@ public sealed class FileDownloader(
         }
         if (downloaded == 0) throw new InvalidDownloadContentException("服务器返回了零长度文件。");
 
+        cancellationToken.ThrowIfCancellationRequested();
         output.Close();
-        PromoteCompletedPart(partPath, metadataPath, destinationPath);
+        PromoteCompletedPart(partPath, metadataPath, destinationPath, original);
         return new DownloadResult(true, false, downloaded);
     }
 
-    private static bool ValidatorChanged(PartialDownloadMetadata metadata, HttpResponseMessage response)
+    private static bool MatchesVersion(PartialDownloadMetadata metadata, HttpResponseMessage response)
     {
-        var responseETag = response.Headers.ETag?.ToString();
-        if (!string.IsNullOrWhiteSpace(metadata.ETag) && !string.IsNullOrWhiteSpace(responseETag))
-        {
-            return !string.Equals(metadata.ETag, responseETag, StringComparison.Ordinal);
-        }
+        if (EntityTagHeaderValue.TryParse(metadata.ETag, out var saved) && !saved.IsWeak)
+            return saved.Equals(response.Headers.ETag);
+        return metadata.LastModified.HasValue && response.Content.Headers.LastModified == metadata.LastModified;
+    }
 
-        var responseLastModified = response.Content.Headers.LastModified;
-        return metadata.LastModified.HasValue && responseLastModified.HasValue &&
-            metadata.LastModified.Value != responseLastModified.Value;
+    private sealed class RetryableResponseException(HttpStatusCode status, TimeSpan? delay)
+        : HttpRequestException($"HTTP {(int)status}", null, status)
+    {
+        public TimeSpan? Delay { get; } = delay;
     }
 
     private async Task<HttpResponseMessage> SendForHeadersAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -257,7 +285,8 @@ public sealed class FileDownloader(
     private static void ValidateContent(HttpResponseMessage response, string destinationPath)
     {
         if (response.Content.Headers.ContentLength == 0) throw new InvalidDownloadContentException("服务器返回了零长度内容。 ");
-        if (!KemonoRules.IsImageFile(destinationPath) && !KemonoRules.IsVideoFile(destinationPath)) return;
+        if (!KemonoRules.IsImageFile(destinationPath) && !KemonoRules.IsVideoFile(destinationPath) &&
+            !new[] { ".zip", ".7z", ".rar", ".psd", ".pdf" }.Contains(Path.GetExtension(destinationPath), StringComparer.OrdinalIgnoreCase)) return;
 
         var mediaType = response.Content.Headers.ContentType?.MediaType;
         if (mediaType is null) return;
@@ -341,9 +370,18 @@ public sealed class FileDownloader(
         }
     }
 
-    private static void PromoteCompletedPart(string partPath, string metadataPath, string destinationPath)
+    private static (long Size, DateTime LastWrite)? Fingerprint(string path)
     {
-        File.Move(partPath, destinationPath, true);
+        var file = new FileInfo(path);
+        return file.Exists ? (file.Length, file.LastWriteTimeUtc) : null;
+    }
+
+    private static void PromoteCompletedPart(string partPath, string metadataPath, string destinationPath,
+        (long Size, DateTime LastWrite)? original)
+    {
+        if (Fingerprint(destinationPath) != original)
+            throw new InvalidDownloadContentException("下载期间目标文件发生变化，已保留本地文件。");
+        File.Move(partPath, destinationPath, original.HasValue);
         TryDelete(metadataPath);
     }
 
@@ -451,7 +489,6 @@ internal sealed class DownloadWatchdog(
             : TimeSpan.Zero;
         var desired = typeMinimum > lengthBased ? typeMinimum : lengthBased;
         var maximum = TimeSpan.FromHours(settings.DownloadMaxTotalHours);
-        if (maximum < typeMinimum) maximum = typeMinimum;
         return desired < maximum ? desired : maximum;
     }
 }

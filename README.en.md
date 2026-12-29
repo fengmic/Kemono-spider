@@ -1,4 +1,4 @@
-# Kemono Downloader v3.0.0
+# Kemono Downloader v4.0.0
 
 [简体中文](README.md) | **English**
 
@@ -7,6 +7,15 @@ A Windows desktop downloader built on .NET 10 and native WPF. The project has be
 For detailed release information, see the [3.0.0 release notes](UPDATE_NOTICE_3.0.0.md) (in Chinese).
 
 ![Main Window](img/主页面.png)
+
+## Archive and recovery changes in the working tree
+
+This guide covers v4.0.0 source builds. See [Releases](https://github.com/fengmic/Kemono-spider/releases) for published packages.
+
+- Enable queue retention on the author page to restore pending authors in a paused state. Resume or remove them individually. Queue settings are stored in the local user profile.
+- Choose the collection or an individual post when resuming. Repeat the task with skip-existing enabled to recheck missing pages and retry incomplete files. Image preview mode excludes non-images and preserves originals.
+- The first write upgrades a version 2 progress file to version 3 and keeps a .v2.bak copy. Keep the entire author directory together. Do not use an older build on a migrated archive. Close the app before restoring a backup.
+- The progress index tracks file identity, size and quality. A size threshold marks suspect files. Repair only replaces a file after a successful transfer. Rescan after editing criteria or after a repair.
 
 ## Table of Contents
 
@@ -37,7 +46,7 @@ For detailed release information, see the [3.0.0 release notes](UPDATE_NOTICE_3.
 Three ways to run, the first two being the two shapes of the release package (see [Output and Distribution](#output-and-distribution)):
 
 - **Prebuilt build (recommended)**: unzip `KemonoDownloader-<version>-win-x64.zip` and double-click `KemonoDownloader.exe`. It is a self-contained single file for win-x64, so no separate .NET Desktop Runtime installation is required.
-- **Slim build (framework-dependent)**: unzip `KemonoDownloader-<version>-win-x64-fd.zip`. It is also a single `KemonoDownloader.exe`, but noticeably smaller, and it requires [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) to be installed first. On a machine without the runtime, double-clicking shows a missing-runtime message and exits.
+- **Slim build (framework-dependent)**: unzip `KemonoDownloader-<version>-win-x64-fd.zip`. Keep the extracted DLLs alongside the executable. This build requires [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) to be installed first. On a machine without the runtime, double-clicking shows a missing-runtime message and exits.
 - **Run from source**: install .NET SDK 10.0.400, then run this from the repository root:
 
 ```powershell
@@ -51,9 +60,9 @@ dotnet run --project src\KemonoDownloader.Wpf\KemonoDownloader.Wpf.csproj
 3. Pick the author's platform under "服务平台" (Service); the default is `fanbox`.
 4. Enter the author ID under "作者 ID" (Author ID), for example `123456`.
 5. Click the folder button next to "保存路径" (Save Path) and choose the download root.
-6. Click "添加到队列" (Add to Queue). The task starts immediately when the queue is idle; otherwise it is appended and runs after the current task finishes.
+6. Click "开始下载" (Start Download) to start immediately with an empty queue. To prepare several tasks, use "添加到队列" (Add to Queue) or `Ctrl+Enter` for each author, then click "启动队列" (Start Queue).
 
-The "开始下载" (Start Download) button at the bottom performs the same enqueue action on the Author Collection page, and starts the task directly on the other pages. "继续队列" (Resume Queue) only appears after you stop the queue manually.
+Drag a pending task by its handle or focus the handle and use the arrow keys to reorder it. Select multiple pending tasks to remove them together. New tasks join the end of the running queue. Pausing takes effect after the current task finishes.
 
 ## Field Examples
 
@@ -68,8 +77,8 @@ The table below uses the Author Collection page; field names match the UI:
 | Limit | `0` | `0` | `0` scrapes every post; a positive number caps the number of posts |
 | Concurrency | `5` | `5` | Allowed 1–20; out-of-range values are rejected on start with a log message |
 | Skip existing files | checked | checked | Files already present are not downloaded again |
-| Download thumbnail version | unchecked | unchecked | Uses thumbnail URLs instead of originals |
-| Fresh progress | unchecked | unchecked | Ignores the existing `download_progress.json` and starts a new progress record |
+| Download image previews only | unchecked | unchecked | Uses thumbnail URLs instead of originals |
+| Fresh progress | unchecked | unchecked | Backs up progress, clears completion flags and checks local files |
 
 The defaults above are the values shown on first launch. They come from `%AppData%/KemonoDownloader/settings.json` (concurrency, "Skip existing files by default", and similar are driven by the Settings page), so changing settings changes the initial values for new tasks. Each download page also remembers its last inputs and restores them on restart; the UI and the Settings page always win.
 
@@ -95,7 +104,7 @@ Other fields:
 
 - The domain must be one of the domains listed on the Settings page, otherwise the app reports `请输入有效的 Kemono 作品链接。`.
 - Except for `pawchive.pw`, the requested domain is replaced with the current server from the Settings page; the domain in the post URL is only used to parse the path.
-- Save path, concurrency, "Skip existing files", "Download thumbnail version", and "Fresh progress" behave exactly as on the Author Collection page.
+- Save path, concurrency, "Skip existing files", "Download image previews only", and "Fresh progress" behave exactly as on the Author Collection page.
 
 ## Resuming Downloads
 
@@ -104,7 +113,7 @@ Other fields:
 3. Click the folder button next to "进度目录" (Progress directory) and select the author directory that contains `download_progress.json`.
 4. Check the platform, author, and completed post count shown under "任务信息" (Task info).
 5. To ignore the old record and re-check local files only, tick "重置进度记录后重新检查本地文件" (Reset progress record and re-check local files).
-6. Click "开始下载" (Start Download) at the bottom.
+6. Click "继续下载" (Resume Download) at the bottom.
 
 Notes:
 
@@ -119,16 +128,18 @@ Notes:
 1. Switch to the "补足与修复" (Backfill and Repair) page.
 2. Choose "缺失补足" (Missing backfill) or "损坏修复" (Corruption repair) under "扫描模式" (Scan mode).
 3. Select a directory: a single author directory by default; tick "批量处理上一级目录" (Batch process parent directory) to select a parent folder containing several author directories and process them one by one.
-4. Click "扫描缺失文件" / "扫描损坏文件" (Scan missing / corrupted files); batch mode prefixes the button with "批量" (Batch). Wait for the scan to finish.
-5. In missing mode you can click "查看缺失文件" (View missing files) to expand results grouped by post and verify sequential file names and original attachment names.
-6. Adjust "损坏阈值（KB）" (Corruption threshold in KB, default 100, corruption repair only) and "修复并发数" (Repair concurrency, default 5) as needed; in missing mode you can tick "使用缩略图补足" (Backfill with thumbnails).
+4. Adjust "损坏阈值（KB）" (Corruption threshold in KB, default 100, corruption repair only) and "修复并发数" (Repair concurrency, default 5) as needed; in missing mode you can tick "使用缩略图补足" (Backfill with thumbnails).
+5. Click "扫描缺失文件" / "扫描损坏文件" (Scan missing / corrupted files); batch mode prefixes the button with "批量" (Batch). Wait for the scan to finish.
+6. Open "查看缺失文件" (View Missing Files). Filtering preserves hidden selections. To backfill only matches, clear the search and click "取消当前" (Deselect Visible), then search and click "全选当前" (Select Visible). Check the total and click "应用选择" (Apply Selection). Cancel or press Esc to discard changes.
 7. Click "开始补足" / "开始修复" (Start backfill / Start repair), shown as "批量补足" / "批量修复" in batch mode.
 
 ![Missing File Repair and Backfill](img/缺失文件的修复与补足.png)
 
 ## Settings
 
-The Settings page is split into server domains, download settings, and proxy settings. Click "保存设置" (Save settings) to apply; click "恢复默认" (Restore defaults) and confirm in the dialog to revert to built-in values. Out-of-range values raise `设置参数超出允许范围。` and are not saved.
+Settings covers server domains, downloads, proxies and appearance, including themes and compact layout. Click "保存设置" (Save Settings) or press `Ctrl+S` to save. Correct invalid values using the field hints. Restoring defaults requires confirmation.
+
+Use `Ctrl+1` through `Ctrl+5` to switch pages or `Ctrl+Tab` to cycle through them. Press `Ctrl+L` to toggle the task and log panel or `Ctrl+F` to search logs. Drag the top edge to resize the panel.
 
 | Field | Default | Allowed range | Notes |
 | --- | --- | --- | --- |
@@ -221,14 +232,13 @@ The repository has no publish profile for the framework-dependent package, so pa
 ```powershell
 dotnet publish src\KemonoDownloader.Wpf\KemonoDownloader.Wpf.csproj `
   -c Release -r win-x64 --self-contained false `
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-  -p:EnableCompressionInSingleFile=true -p:PublishTrimmed=false `
+  -p:PublishSingleFile=false -p:PublishTrimmed=false `
   -o artifacts\publish\win-x64-fd
 ```
 
 ### Output and Distribution
 
-The self-contained package goes to `artifacts\publish\win-x64\` (the profile's `PublishDir`) and the framework-dependent package to `artifacts\publish\win-x64-fd\` (from the `-o` above); each contains exactly one executable:
+The self-contained package goes to `artifacts\publish\win-x64\` (the profile's `PublishDir`) and the framework-dependent package to `artifacts\publish\win-x64-fd\` (from the `-o` above). The entry points are listed below. Keep all files in the slim package together.
 
 ```text
 artifacts\publish\win-x64\KemonoDownloader.exe
@@ -236,8 +246,6 @@ artifacts\publish\win-x64-fd\KemonoDownloader.exe
 ```
 
 - The file name comes from `AssemblyName=KemonoDownloader`, and the icon from `ApplicationIcon=..\..\assets\app-icon.ico`.
-- Both are single files, but they embed different things: the self-contained package bundles the .NET runtime, so target machines need no .NET Desktop Runtime and you can rename, compress, or copy it freely; the framework-dependent package contains only the app, so the target machine must have the .NET 10 Desktop Runtime (x64) installed.
-- `PublishSingleFile=true` only requires an explicit RID, not self-containment, so the framework-dependent package is also a single exe and does not hand users a folder of dlls.
 - Trimming (`PublishTrimmed=false`) and ReadyToRun are disabled, so the first launch is slower than later ones. WPF loads XAML and binds through reflection, so trimming crashes at runtime and is not an option for shrinking the build.
 - Native libraries are embedded in the single file, so the first run extracts them to the current user's temp directory. That is expected; do not ship only the extracted temp files.
 
@@ -265,7 +273,7 @@ artifacts\publish\win-x64-fd\KemonoDownloader.exe
         └── 2.png
 ```
 
-Progress files use `schema_version: 2`. Progress files generated by the legacy Electron version are not overwritten; the app will show a notification that their format is unsupported — please create a new task for the WPF version.
+Progress files use `schema_version: 3`. Progress files generated by the legacy Electron version are not overwritten; the app will show a notification that their format is unsupported — please create a new task for the WPF version.
 
 Posts with an empty title fall back to `post_<postId>`, and posts with an empty date fall back to `unknown`.
 

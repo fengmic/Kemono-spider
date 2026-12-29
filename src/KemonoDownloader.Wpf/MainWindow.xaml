@@ -16,14 +16,12 @@
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="52" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="6" />
     </shell:WindowChrome.WindowChrome>
-
-    <Grid Background="{StaticResource WindowGradientBrush}">
+    <Grid Background="{DynamicResource WindowGradientBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="52" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-
-        <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
+        <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -32,8 +30,8 @@
                 <StackPanel Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
                     <Image Width="28" Height="28" Source="Assets/app-icon.png" />
                     <TextBlock Text="KEMONO 下载器" FontSize="15" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" />
-                    <Border Background="{StaticResource AccentSoftBrush}" CornerRadius="5" Padding="7,3" Margin="10,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="v3.0.0" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="SemiBold" />
+                    <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="5" Padding="7,3" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding VersionLabel}" Foreground="{DynamicResource AccentBrush}" FontSize="13" FontWeight="SemiBold" />
                     </Border>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
@@ -45,76 +43,73 @@
                 <Border Grid.ColumnSpan="2" Height="1" VerticalAlignment="Top" Background="{StaticResource TitleBarGlowBrush}" IsHitTestVisible="False" />
             </Grid>
         </Border>
-
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="196" />
+                <ColumnDefinition Width="172" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-
-            <Border Background="{StaticResource SidebarGradientBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
+            <Border Background="{DynamicResource SidebarGradientBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <TextBlock Text="工作区" Style="{StaticResource MutedTextStyle}" FontSize="11" FontWeight="SemiBold" Margin="22,22,0,10" />
-                    <ListBox Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}" Style="{StaticResource NavigationListStyle}">
-                        <ListBoxItem Style="{StaticResource NavigationItemStyle}">
+                    <TextBlock Text="工作区" Style="{StaticResource MutedTextStyle}" FontSize="13" FontWeight="SemiBold" Margin="22,22,0,10" />
+                    <ListBox x:Name="Navigation" Grid.Row="1" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}" Style="{StaticResource NavigationListStyle}">
+                        <ListBoxItem AutomationProperties.Name="作者集合" ToolTip="作者集合" Style="{StaticResource NavigationItemStyle}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Width="24" />
                                 <TextBlock Text="作者集合" FontWeight="SemiBold" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
                             </StackPanel>
                         </ListBoxItem>
-                        <ListBoxItem Style="{StaticResource NavigationItemStyle}">
+                        <ListBoxItem AutomationProperties.Name="单作品" ToolTip="单作品" Style="{StaticResource NavigationItemStyle}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE8A5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Width="24" />
                                 <TextBlock Text="单作品" FontWeight="SemiBold" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
                             </StackPanel>
                         </ListBoxItem>
-                        <ListBoxItem Style="{StaticResource NavigationItemStyle}">
+                        <ListBoxItem AutomationProperties.Name="断点续传" ToolTip="断点续传" Style="{StaticResource NavigationItemStyle}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Width="24" />
                                 <TextBlock Text="断点续传" FontWeight="SemiBold" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
                             </StackPanel>
                         </ListBoxItem>
-                        <ListBoxItem Style="{StaticResource NavigationItemStyle}">
+                        <ListBoxItem AutomationProperties.Name="设置" ToolTip="设置" Style="{StaticResource NavigationItemStyle}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Width="24" />
                                 <TextBlock Text="设置" FontWeight="SemiBold" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
                             </StackPanel>
                         </ListBoxItem>
-                        <ListBoxItem Style="{StaticResource NavigationItemStyle}">
+                        <ListBoxItem AutomationProperties.Name="补足与修复" ToolTip="补足与修复" Style="{StaticResource NavigationItemStyle}">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE90F;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Width="24" />
                                 <TextBlock Text="补足与修复" FontWeight="SemiBold" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" />
                             </StackPanel>
                         </ListBoxItem>
                     </ListBox>
-                    <Border Grid.Row="2" Margin="14,0,14,16" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="12">
+                    <Border Grid.Row="2" Margin="14,0,14,16" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="5" Padding="12">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="7" Height="7" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                                <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
                                 <TextBlock Text="本地模式" FontSize="12" FontWeight="SemiBold" Margin="7,0,0,0" />
                             </StackPanel>
-                            <TextBlock Text=".NET 10 · win-x64" Style="{StaticResource MutedTextStyle}" FontSize="10" Margin="14,5,0,0" />
+                            <TextBlock Text=".NET 10 · win-x64" Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="14,5,0,0" />
                         </StackPanel>
                     </Border>
                 </Grid>
             </Border>
-
-            <Grid Grid.Column="1">
+            <Grid x:Name="Workspace" Grid.Column="1">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="62" />
-                    <RowDefinition Height="218" />
+                    <RowDefinition Height="*" MinHeight="240" />
+                <RowDefinition Height="Auto"/>
+                <RowDefinition x:Name="SplitterRow" Height="0"/>
+                <RowDefinition x:Name="DetailsRow" Height="0"/>
                 </Grid.RowDefinitions>
-
-                <TabControl SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}" Style="{StaticResource WorkspaceTabControlStyle}">
+                <TabControl x:Name="Pages" SelectedIndex="{Binding SelectedTabIndex, Mode=TwoWay}" Style="{StaticResource WorkspaceTabControlStyle}">
                     <TabItem>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <Grid Margin="28,22,28,20">
+                        <ScrollViewer x:Name="AuthorPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <Grid Margin="28,15,28,20">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
@@ -125,7 +120,7 @@
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                                 <TextBlock Text="作者集合下载" Style="{StaticResource PageTitleStyle}" />
-                                <Grid Grid.Row="1" Margin="0,24,0,0">
+                                <Grid Grid.Row="1" Margin="0,12,0,0">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="16" /><ColumnDefinition Width="*" /><ColumnDefinition Width="16" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                     <StackPanel>
                                         <TextBlock Text="服务器" Style="{StaticResource FieldLabelStyle}" />
@@ -136,39 +131,48 @@
                                         <ComboBox ItemsSource="{Binding Author.Services}" SelectedItem="{Binding Author.Service}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="4">
-                                        <TextBlock Text="作者 ID" Style="{StaticResource FieldLabelStyle}" />
-                                        <TextBox Text="{Binding Author.Username, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Text="作者 ID 或主页链接" Style="{StaticResource FieldLabelStyle}" />
+                                        <TextBox x:Name="AuthorId" Tag="输入 ID 或粘贴作者主页" TextChanged="InputChanged" Text="{Binding Author.Username, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock x:Name="AuthorIdError" Foreground="{StaticResource DangerBrush}" Visibility="Collapsed"/>
                                     </StackPanel>
                                 </Grid>
-                                <StackPanel Grid.Row="2" Margin="0,18,0,0">
+                                <StackPanel Grid.Row="2" Margin="0,10,0,0">
                                     <TextBlock Text="保存路径" Style="{StaticResource FieldLabelStyle}" />
                                     <Grid>
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="48" /></Grid.ColumnDefinitions>
-                                        <TextBox Text="{Binding Author.SavePath}" IsReadOnly="True" />
+                                        <TextBox x:Name="AuthorFolder" Tag="请选择文件夹" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Text="{Binding Author.SavePath}" IsReadOnly="True">
+                                            <TextBox.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="复制完整路径" Click="CopyPath"/>
+                                                    <MenuItem Header="打开目录" Click="OpenPath"/>
+                                                </ContextMenu>
+                                            </TextBox.ContextMenu>
+                                        </TextBox>
                                         <Button Grid.Column="1" Content="&#xE8B7;" ToolTip="选择保存文件夹" Style="{StaticResource IconButtonStyle}" Command="{Binding SelectAuthorPathCommand}" Margin="8,0,0,0" />
                                     </Grid>
                                 </StackPanel>
-                                <Grid Grid.Row="3" Margin="0,18,0,0">
+                                <Grid Grid.Row="3" Margin="0,10,0,0">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                     <StackPanel>
-                                        <TextBlock Text="限制数量" Style="{StaticResource FieldLabelStyle}" />
-                                        <TextBox Text="{Binding Author.Limit, UpdateSourceTrigger=PropertyChanged}" />
+                                        <TextBlock Text="限制数量（0 表示不限）" Style="{StaticResource FieldLabelStyle}" />
+                                        <helpers:NumberField Minimum="0" Maximum="2147483647" Step="1" Value="{Binding Author.Limit, Mode=TwoWay}" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
                                         <TextBlock Text="并发下载数" Style="{StaticResource FieldLabelStyle}" />
-                                        <TextBox Text="{Binding Author.Concurrent, UpdateSourceTrigger=PropertyChanged}" />
+                                        <helpers:NumberField Minimum="1" Maximum="20" Step="1" Value="{Binding Author.Concurrent, Mode=TwoWay}" />
                                     </StackPanel>
                                 </Grid>
-                                <WrapPanel Grid.Row="4" Margin="0,18,0,0">
+                                <WrapPanel Grid.Row="4" Margin="0,10,0,0">
                                     <CheckBox Content="跳过已存在文件" IsChecked="{Binding Author.SkipExisting}" Margin="0,0,22,0" />
-                                    <CheckBox Content="下载缩略图版本" IsChecked="{Binding Author.UseThumbnail}" Margin="0,0,22,0" />
-                                    <CheckBox Content="全新进度" IsChecked="{Binding Author.ForceFresh}" />
+                                    <CheckBox ToolTip="仅下载图片预览，跳过非图片附件并保留已有原图" Content="仅下载图片缩略图" IsChecked="{Binding Author.UseThumbnail}" Margin="0,0,22,0" />
+                                    <CheckBox ToolTip="忽略已有进度记录，重新检查本地文件。是否跳过已有文件取决于下载选项。" Content="全新进度" IsChecked="{Binding Author.ForceFresh}" />
                                 </WrapPanel>
-                                <WrapPanel Grid.Row="5" Margin="0,18,0,0">
-                                    <Button Style="{StaticResource PrimaryButtonStyle}" Command="{Binding AddAuthorToQueueCommand}" Margin="0,0,10,0" helpers:Motion.Ripple="True">
+                                <WrapPanel Grid.Row="5" Margin="0,10,0,0">
+                                    <Button ToolTip="空闲时仅入队，正在运行的队列会按顺序执行（Ctrl+Enter）" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding AddAuthorToQueueCommand}" Margin="0,0,10,0" helpers:Motion.Ripple="True">
                                         <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Margin="0,0,7,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" /><TextBlock Text="添加到队列" FontWeight="SemiBold" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" /></StackPanel>
                                     </Button>
-                                    <Button Content="继续队列" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ResumeAuthorQueueCommand}" Visibility="{Binding IsAuthorQueuePaused, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                    <CheckBox Content="重启后保留队列" IsChecked="{Binding RememberQueue}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                    <Button Content="暂停队列" ToolTip="当前任务结束后暂停" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding PauseQueueCommand}" Visibility="{Binding CanPauseQueue, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                                 </WrapPanel>
                                 <Border Grid.Row="6" Style="{StaticResource PanelBorderStyle}" Margin="0,18,0,0" Padding="14">
                                     <Grid>
@@ -177,27 +181,56 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="作者任务队列" FontWeight="SemiBold" />
-                                                <Border Background="{StaticResource AccentSoftBrush}" CornerRadius="5" Padding="7,3" Margin="9,0,0,0"><TextBlock Text="{Binding AuthorQueue.Count}" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="SemiBold" /></Border>
+                                                <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="5" Padding="7,3" Margin="9,0,0,0"><TextBlock Text="{Binding AuthorQueue.Count}" Foreground="{DynamicResource AccentBrush}" FontSize="13" FontWeight="SemiBold" /></Border>
                                             </StackPanel>
+                                            <StackPanel Orientation="Horizontal" Grid.Column="1">
+                                                <Button Content="全选 / 取消" IsEnabled="{Binding HasPending}" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding TogglePendingCommand}" Padding="8,4"/>
+                                                <Button Content="移除所选" IsEnabled="{Binding HasPending}" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding RemoveMarkedCommand}" Margin="6,0" Padding="8,4"/>
                                             <Button Grid.Column="1" Content="清除已结束" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ClearFinishedAuthorQueueItemsCommand}" MinHeight="30" Padding="10,5" />
+                                            </StackPanel>
                                         </Grid>
-                                        <ScrollViewer Grid.Row="1" MaxHeight="190" VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
-                                            <ItemsControl ItemsSource="{Binding AuthorQueue}">
+                                        <TextBlock Grid.Row="1" Margin="0,12,0,4" Text="队列为空。填写作者信息后添加到队列，或直接开始下载。">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource MutedTextStyle}">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers><DataTrigger Binding="{Binding AuthorQueue.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <ScrollViewer Grid.Row="1" MaxHeight="280" VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
+                                            <ItemsControl x:Name="QueueRows" ItemsSource="{Binding AuthorQueue}">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate>
-                                                        <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,10">
+                                                        <Border Background="Transparent" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="4,10">
                                                             <Grid>
                                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                            <DockPanel>
+                                                                <CheckBox IsEnabled="{Binding IsPending}" IsChecked="{Binding Marked}" ToolTip="选择等待任务" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                                <Thumb Width="30" Height="44" Cursor="SizeNS" IsEnabled="{Binding IsPending}" Focusable="True"
+                                                                       AutomationProperties.Name="调整任务顺序" ToolTip="拖动或按 ↑ ↓ 调整执行顺序"
+                                                                       DragCompleted="DropTask" PreviewKeyDown="MoveTask" Margin="0,0,6,0">
+                                                                    <Thumb.Template>
+                                                                        <ControlTemplate TargetType="Thumb">
+                                                                            <Border x:Name="Grip" Background="Transparent" CornerRadius="6">
+                                                                                <TextBlock Text="⠿" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                            </Border>
+                                                                            <ControlTemplate.Triggers>
+                                                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource SurfaceHoverBrush}"/></Trigger>
+                                                                                <Trigger Property="IsDragging" Value="True"><Setter TargetName="Grip" Property="Background" Value="{DynamicResource AccentSoftBrush}"/></Trigger>
+                                                                            </ControlTemplate.Triggers>
+                                                                        </ControlTemplate>
+                                                                    </Thumb.Template>
+                                                                </Thumb>
                                                                 <StackPanel>
                                                                     <Grid>
                                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                                         <TextBlock Text="{Binding AuthorName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-                                                                        <TextBlock Grid.Column="1" Text="{Binding StatusText}" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="SemiBold" Margin="12,0,0,0" />
+                                                                        <TextBlock Grid.Column="1" Text="{Binding StatusText}" Foreground="{DynamicResource AccentBrush}" FontSize="13" FontWeight="SemiBold" Margin="12,0,0,0" />
                                                                     </Grid>
-                                                                    <TextBlock Text="{Binding IdentityDetail}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,4,0,0" />
-                                                                    <TextBlock Text="{Binding CurrentItem}" Foreground="{StaticResource MutedTextBrush}" FontSize="10" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                                                                    <TextBlock Text="{Binding IdentityDetail}" Foreground="{StaticResource MutedTextBrush}" FontSize="13" Margin="0,4,0,0" />
+                                                                    <TextBlock Text="{Binding CurrentItem}" Foreground="{StaticResource MutedTextBrush}" FontSize="12" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
                                                                     <ProgressBar Value="{Binding ProgressPercent}" Maximum="100" Margin="0,7,0,0" />
-                                                                </StackPanel>
+                                                                </StackPanel></DockPanel>
                                                                 <Button Grid.Column="1" Content="&#xE74D;" ToolTip="移除等待中的任务" Style="{StaticResource IconButtonStyle}" Width="30" MinWidth="30" Height="30" MinHeight="30" Margin="12,0,0,0" VerticalAlignment="Center" IsEnabled="{Binding IsPending}" Command="{Binding DataContext.RemoveAuthorQueueItemCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" />
                                                             </Grid>
                                                         </Border>
@@ -210,49 +243,62 @@
                             </Grid>
                         </ScrollViewer>
                     </TabItem>
-
                     <TabItem>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer x:Name="SinglePage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel Margin="28,22,28,20">
                                 <TextBlock Text="单作品下载" Style="{StaticResource PageTitleStyle}" />
                                 <TextBlock Text="作品链接" Style="{StaticResource FieldLabelStyle}" Margin="0,24,0,7" />
-                                <TextBox Text="{Binding SinglePost.PostUrl, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBox x:Name="PostLink" Tag="https://kemono.cr/fanbox/user/12345/post/67890" TextChanged="InputChanged" Text="{Binding SinglePost.PostUrl, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBlock x:Name="PostLinkError" Foreground="{StaticResource DangerBrush}" Visibility="Collapsed"/>
                                 <TextBlock Text="保存路径" Style="{StaticResource FieldLabelStyle}" Margin="0,18,0,7" />
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="48" /></Grid.ColumnDefinitions>
-                                    <TextBox Text="{Binding SinglePost.SavePath}" IsReadOnly="True" />
+                                    <TextBox x:Name="SingleFolder" Tag="请选择文件夹" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Text="{Binding SinglePost.SavePath}" IsReadOnly="True">
+                                            <TextBox.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="复制完整路径" Click="CopyPath"/>
+                                                    <MenuItem Header="打开目录" Click="OpenPath"/>
+                                                </ContextMenu>
+                                            </TextBox.ContextMenu>
+                                        </TextBox>
                                     <Button Grid.Column="1" Content="&#xE8B7;" ToolTip="选择保存文件夹" Style="{StaticResource IconButtonStyle}" Command="{Binding SelectSinglePostPathCommand}" Margin="8,0,0,0" />
                                 </Grid>
                                 <Grid Margin="0,18,0,0">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="220" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                     <StackPanel>
                                         <TextBlock Text="并发下载数" Style="{StaticResource FieldLabelStyle}" />
-                                        <TextBox Text="{Binding SinglePost.Concurrent, UpdateSourceTrigger=PropertyChanged}" />
+                                        <helpers:NumberField Minimum="1" Maximum="20" Step="1" Value="{Binding SinglePost.Concurrent, Mode=TwoWay}" />
                                     </StackPanel>
                                     <WrapPanel Grid.Column="1" Margin="24,25,0,0" VerticalAlignment="Center">
                                         <CheckBox Content="跳过已存在文件" IsChecked="{Binding SinglePost.SkipExisting}" Margin="0,0,22,0" />
-                                        <CheckBox Content="下载缩略图版本" IsChecked="{Binding SinglePost.UseThumbnail}" Margin="0,0,22,0" />
-                                        <CheckBox Content="全新进度" IsChecked="{Binding SinglePost.ForceFresh}" />
+                                        <CheckBox ToolTip="仅下载图片预览，跳过非图片附件并保留已有原图" Content="仅下载图片缩略图" IsChecked="{Binding SinglePost.UseThumbnail}" Margin="0,0,22,0" />
+                                        <CheckBox ToolTip="忽略已有进度记录，重新检查本地文件。是否跳过已有文件取决于下载选项。" Content="全新进度" IsChecked="{Binding SinglePost.ForceFresh}" />
                                     </WrapPanel>
                                 </Grid>
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>
-
                     <TabItem>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer x:Name="ResumePage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="28,22,28,20">
                             <TextBlock Text="断点续传" Style="{StaticResource PageTitleStyle}" />
                             <TextBlock Text="进度目录" Style="{StaticResource FieldLabelStyle}" Margin="0,24,0,7" />
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="48" /></Grid.ColumnDefinitions>
-                                <TextBox Text="{Binding Resume.BasePath}" IsReadOnly="True" />
+                                <TextBox x:Name="ResumeFolder" Tag="请选择文件夹" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Text="{Binding Resume.BasePath}" IsReadOnly="True">
+                                            <TextBox.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="复制完整路径" Click="CopyPath"/>
+                                                    <MenuItem Header="打开目录" Click="OpenPath"/>
+                                                </ContextMenu>
+                                            </TextBox.ContextMenu>
+                                        </TextBox>
                                 <Button Grid.Column="1" Content="&#xE8B7;" ToolTip="选择进度目录" Style="{StaticResource IconButtonStyle}" Command="{Binding SelectResumePathCommand}" Margin="8,0,0,0" />
                             </Grid>
                             <Border Style="{StaticResource PanelBorderStyle}" Margin="0,18,0,0" Padding="16">
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                    <Border Width="36" Height="36" Background="{StaticResource AccentSoftBrush}" CornerRadius="8">
+                                    <Border Width="36" Height="36" Background="{DynamicResource AccentSoftBrush}" CornerRadius="8">
                                         <TextBlock Text="&#xE896;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{StaticResource BlueBrush}" FontSize="17" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                     <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
@@ -261,13 +307,18 @@
                                     </StackPanel>
                                 </Grid>
                             </Border>
-                            <CheckBox Content="重置进度记录后重新检查本地文件" IsChecked="{Binding Resume.ResetProgress}" Margin="0,16,0,0" />
+                            <TextBlock Text="恢复任务" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,4" />
+                            <ComboBox ItemsSource="{Binding Resume.Options}" SelectedItem="{Binding Resume.Config, Mode=TwoWay}" IsEnabled="{Binding Resume.HasTask}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Label}"/></DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            <CheckBox ToolTip="忽略已有进度记录，重新检查本地文件。是否跳过已有文件取决于下载选项。" Content="重置进度记录后重新检查本地文件" IsChecked="{Binding Resume.ResetProgress}" Margin="0,16,0,0" />
                         </StackPanel>
                         </ScrollViewer>
                     </TabItem>
-
                     <TabItem>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer x:Name="SettingsPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <Grid Margin="28,22,28,20">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="28" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -285,147 +336,176 @@
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                         <StackPanel>
                                             <TextBlock Text="添加自定义域名" Style="{StaticResource FieldLabelStyle}" />
-                                            <TextBox Text="{Binding Settings.NewDomain, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBox Tag="例如 example.org" Text="{Binding Settings.NewDomain, UpdateSourceTrigger=PropertyChanged}" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Content="添加域名" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding AddDomainCommand}" Margin="10,25,0,0" />
                                     </Grid>
                                 </StackPanel>
                                 <StackPanel Grid.Row="1" Margin="0,30,0,0">
                                     <TextBlock Text="下载设置" Style="{StaticResource PageTitleStyle}" />
-                                    <TextBlock Text="HTTP 请求最大尝试次数" Style="{StaticResource FieldLabelStyle}" Margin="0,24,0,7" /><TextBox Text="{Binding Settings.Retries, UpdateSourceTrigger=PropertyChanged}" />
-                                    <TextBlock Text="图片/普通附件无数据超时（秒）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><TextBox Text="{Binding Settings.ImageTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
-                                    <TextBlock Text="视频无数据超时（秒）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><TextBox Text="{Binding Settings.VideoTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
-                                    <TextBlock Text="页面请求间隔（毫秒）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><TextBox Text="{Binding Settings.PageRequestDelayMs, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBlock Text="HTTP 请求最大尝试次数" Style="{StaticResource FieldLabelStyle}" Margin="0,24,0,7" /><helpers:NumberField x:Name="RetryCount" Minimum="1" Maximum="20" Step="1" Value="{Binding Settings.Retries, Mode=TwoWay}" />
+                                    <TextBlock Text="图片/普通附件无数据超时（秒）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><helpers:NumberField Minimum="10" Maximum="3600" Step="10" Value="{Binding Settings.ImageTimeoutSeconds, Mode=TwoWay}" />
+                                    <TextBlock Text="视频无数据超时（秒）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><helpers:NumberField Minimum="30" Maximum="7200" Step="10" Value="{Binding Settings.VideoTimeoutSeconds, Mode=TwoWay}" />
+                                    <TextBlock Text="页面请求间隔（毫秒）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><helpers:NumberField Minimum="500" Maximum="5000" Step="100" Value="{Binding Settings.PageRequestDelayMs, Mode=TwoWay}" />
                                     <Grid Margin="0,14,0,0">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="14" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                        <StackPanel><TextBlock Text="默认并发数" Style="{StaticResource FieldLabelStyle}" /><TextBox Text="{Binding Settings.DefaultConcurrent, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
-                                        <StackPanel Grid.Column="2"><TextBlock Text="作品入队间隔（毫秒）" Style="{StaticResource FieldLabelStyle}" /><TextBox Text="{Binding Settings.BatchDelayMs, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+                                        <StackPanel><TextBlock Text="默认并发数" Style="{StaticResource FieldLabelStyle}" /><helpers:NumberField Minimum="1" Maximum="20" Step="1" Value="{Binding Settings.DefaultConcurrent, Mode=TwoWay}" /></StackPanel>
+                                        <StackPanel Grid.Column="2"><TextBlock Text="作品入队间隔（毫秒）" Style="{StaticResource FieldLabelStyle}" /><helpers:NumberField Minimum="0" Maximum="5000" Step="100" Value="{Binding Settings.BatchDelayMs, Mode=TwoWay}" /></StackPanel>
                                     </Grid>
                                     <CheckBox Content="默认跳过已存在文件" IsChecked="{Binding Settings.SkipExistingDefault}" Margin="0,15,0,0" />
-                                    <Expander Header="高级下载超时" Style="{StaticResource ExpanderStyle}" Margin="0,18,0,0">
+                                    <Expander x:Name="Advanced" Header="高级下载超时" Style="{StaticResource ExpanderStyle}" Margin="0,18,0,0">
                                         <StackPanel>
-                                            <TextBlock Text="响应头超时（秒）" Style="{StaticResource FieldLabelStyle}" /><TextBox Text="{Binding Settings.DownloadHeaderTimeoutSeconds, UpdateSourceTrigger=PropertyChanged}" />
-                                            <TextBlock Text="最低持续速度（KiB/s）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><TextBox Text="{Binding Settings.DownloadMinimumSpeedKibPerSecond, UpdateSourceTrigger=PropertyChanged}" />
-                                            <TextBlock Text="低速判断窗口（秒）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><TextBox Text="{Binding Settings.DownloadLowSpeedWindowSeconds, UpdateSourceTrigger=PropertyChanged}" />
-                                            <TextBlock Text="最大总时长（小时）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><TextBox Text="{Binding Settings.DownloadMaxTotalHours, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBlock Text="响应头超时（秒）" Style="{StaticResource FieldLabelStyle}" /><helpers:NumberField Minimum="5" Maximum="300" Step="5" Value="{Binding Settings.DownloadHeaderTimeoutSeconds, Mode=TwoWay}" />
+                                            <TextBlock Text="最低持续速度（KiB/s）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><helpers:NumberField Minimum="1" Maximum="1024" Step="1" Value="{Binding Settings.DownloadMinimumSpeedKibPerSecond, Mode=TwoWay}" />
+                                            <TextBlock Text="低速判断窗口（秒）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><helpers:NumberField Minimum="30" Maximum="3600" Step="10" Value="{Binding Settings.DownloadLowSpeedWindowSeconds, Mode=TwoWay}" />
+                                            <TextBlock Text="最大总时长（小时）" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><helpers:NumberField Minimum="1" Maximum="24" Step="1" Value="{Binding Settings.DownloadMaxTotalHours, Mode=TwoWay}" />
                                         </StackPanel>
                                     </Expander>
                                 </StackPanel>
                                 <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,30,0,0">
                                     <TextBlock Text="代理设置" Style="{StaticResource PageTitleStyle}" />
                                     <TextBlock Text="代理类型" Style="{StaticResource FieldLabelStyle}" Margin="0,24,0,7" /><ComboBox ItemsSource="{Binding Settings.ProxyTypes}" SelectedItem="{Binding Settings.ProxyType}" />
-                                    <TextBlock Text="代理主机" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><TextBox Text="{Binding Settings.ProxyHost, UpdateSourceTrigger=PropertyChanged}" />
-                                    <TextBlock Text="代理端口" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><TextBox Text="{Binding Settings.ProxyPort, UpdateSourceTrigger=PropertyChanged}" />
+                                    <StackPanel IsEnabled="{Binding Settings.ProxyEnabled}" Visibility="{Binding Settings.ProxyEnabled, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <TextBlock Text="代理主机" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><TextBox x:Name="ProxyHost" Tag="例如 127.0.0.1" TextChanged="InputChanged" Text="{Binding Settings.ProxyHost, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBlock x:Name="ProxyHostError" Foreground="{StaticResource DangerBrush}" Visibility="Collapsed"/>
+                                    <TextBlock Text="代理端口" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><helpers:NumberField Minimum="1" Maximum="65535" Step="1" Value="{Binding Settings.ProxyPort, Mode=TwoWay}" />
                                     <TextBlock Text="代理用户名" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><TextBox Text="{Binding Settings.ProxyUsername, UpdateSourceTrigger=PropertyChanged}" />
                                     <TextBlock Text="代理密码" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7" /><PasswordBox helpers:PasswordBoxAssistant.BoundPassword="{Binding Settings.ProxyPassword, Mode=TwoWay}" />
-                                    <WrapPanel Margin="0,18,0,0">
-                                        <Button Content="保存设置" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding SaveSettingsCommand}" Margin="0,0,10,0" />
-                                        <Button Content="恢复默认" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ResetSettingsCommand}" />
-                                    </WrapPanel>
-                                    <TextBlock Text="{Binding Settings.StatusMessage}" Foreground="{StaticResource AccentBrush}" Margin="0,10,0,0" />
+                                    </StackPanel>
+                                    <TextBlock Text="外观" Style="{StaticResource PageTitleStyle}" Margin="0,24,0,12"/>
+                                    <TextBlock Text="配色主题" Style="{StaticResource FieldLabelStyle}"/>
+                                    <ComboBox ItemsSource="{Binding Settings.Themes}" SelectedItem="{Binding Settings.Theme}"/>
+                                    <TextBlock Text="正文字号" Style="{StaticResource FieldLabelStyle}" Margin="0,14,0,7"/>
+                                    <helpers:NumberField Minimum="13" Maximum="17" Value="{Binding Settings.UiFontSize, Mode=TwoWay}"/>
+                                    <CheckBox Content="紧凑布局" Margin="0,14,0,0" IsChecked="{Binding Settings.Compact}"/>
+                                    <TextBlock Text="保存设置后应用外观" Style="{StaticResource MutedTextStyle}" Margin="0,10"/>
+                                    <TextBlock Text="快捷键" Style="{StaticResource SectionTitleStyle}" Margin="0,14,0,8"/>
+                                    <TextBlock Text="Ctrl + Tab   下一页&#10;Ctrl + 1–5   切换页面&#10;Ctrl + Enter   添加作者到队列&#10;Ctrl + S   保存设置&#10;Ctrl + L   展开或收起日志&#10;Ctrl + F   查找日志" Style="{StaticResource MutedTextStyle}"/>
                                 </StackPanel>
                             </Grid>
                         </ScrollViewer>
                     </TabItem>
-
                     <TabItem>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer x:Name="RepairPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="28,22,28,20">
                             <TextBlock Text="缺失补足与文件修复" Style="{StaticResource PageTitleStyle}" />
                             <TextBlock Text="扫描模式" Style="{StaticResource FieldLabelStyle}" Margin="0,24,0,7" />
-                            <ComboBox ItemsSource="{Binding Repair.Modes}" SelectedItem="{Binding Repair.SelectedMode, Mode=TwoWay}" Width="240" HorizontalAlignment="Left" />
-                            <CheckBox Content="批量处理上一级目录" IsChecked="{Binding Repair.IsBatchMode}" Margin="0,16,0,0" />
+                                <WrapPanel><ComboBox ItemsSource="{Binding Repair.Modes}" SelectedItem="{Binding Repair.SelectedMode, Mode=TwoWay}" Width="240" HorizontalAlignment="Left" />
+                            <CheckBox VerticalAlignment="Center" Content="批量处理上一级目录" IsChecked="{Binding Repair.IsBatchMode}" Margin="14,0,14,0" />
+                                    <Button Content="切到上一级" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ParentFolderCommand}" Visibility="{Binding Repair.IsBatchMode, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                </WrapPanel>
                             <TextBlock Text="{Binding Repair.PathLabel}" Style="{StaticResource FieldLabelStyle}" Margin="0,16,0,7" />
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="48" /></Grid.ColumnDefinitions>
-                                <TextBox Text="{Binding Repair.BasePath}" IsReadOnly="True" />
+                                <TextBox x:Name="RepairFolder" Tag="请选择文件夹" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Text="{Binding Repair.BasePath}" IsReadOnly="True">
+                                            <TextBox.ContextMenu>
+                                                <ContextMenu>
+                                                    <MenuItem Header="复制完整路径" Click="CopyPath"/>
+                                                    <MenuItem Header="打开目录" Click="OpenPath"/>
+                                                </ContextMenu>
+                                            </TextBox.ContextMenu>
+                                        </TextBox>
                                 <Button Grid.Column="1" Content="&#xE8B7;" ToolTip="选择作者目录" Style="{StaticResource IconButtonStyle}" Command="{Binding SelectRepairPathCommand}" Margin="8,0,0,0" />
                             </Grid>
                             <Grid Margin="0,18,0,0">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <StackPanel>
                                     <StackPanel.Style><Style TargetType="StackPanel"><Style.Triggers><DataTrigger Binding="{Binding Repair.IsMissingMode}" Value="True"><Setter Property="IsEnabled" Value="False" /><Setter Property="Opacity" Value="0.45" /></DataTrigger></Style.Triggers></Style></StackPanel.Style>
-                                    <TextBlock Text="损坏阈值（KB）" Style="{StaticResource FieldLabelStyle}" /><TextBox Text="{Binding Repair.FileSizeLimitKb, UpdateSourceTrigger=PropertyChanged}" />
+                                    <TextBlock Text="损坏阈值（KB）" Style="{StaticResource FieldLabelStyle}" /><helpers:NumberField Minimum="1" Maximum="10000" Step="10" Value="{Binding Repair.FileSizeLimitKb, Mode=TwoWay}" />
                                 </StackPanel>
-                                <StackPanel Grid.Column="2"><TextBlock Text="修复并发数" Style="{StaticResource FieldLabelStyle}" /><TextBox Text="{Binding Repair.Concurrent, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+                                <StackPanel Grid.Column="2"><TextBlock Text="修复并发数" Style="{StaticResource FieldLabelStyle}" /><helpers:NumberField Minimum="1" Maximum="20" Step="1" Value="{Binding Repair.Concurrent, Mode=TwoWay}" /></StackPanel>
                             </Grid>
-                            <CheckBox Content="使用缩略图补足" IsChecked="{Binding Repair.UseThumbnail}" IsEnabled="{Binding Repair.IsMissingMode}" Margin="0,16,0,0" />
-                            <WrapPanel Margin="0,18,0,0">
-                                <Button Content="{Binding Repair.ScanButtonText}" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ScanRepairCommand}" Margin="0,0,10,0" />
-                                <Button Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ViewMissingFilesCommand}" Margin="0,0,10,0" Visibility="{Binding Repair.CanViewMissingFiles, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8A5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Margin="0,0,7,0" /><TextBlock Text="查看缺失文件" /></StackPanel>
-                                </Button>
-                                <Button Content="{Binding Repair.RepairButtonText}" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding RepairFilesCommand}" />
-                            </WrapPanel>
-                            <Border Style="{StaticResource PanelBorderStyle}" Margin="0,18,0,0" Padding="14">
-                                <TextBlock Text="{Binding Repair.ResultText}" Style="{StaticResource MutedTextStyle}" />
+                            <CheckBox ToolTip="缺失的图片使用预览文件补足，非图片附件仍下载原文件" Content="使用缩略图补足" IsChecked="{Binding Repair.UseThumbnail}" IsEnabled="{Binding Repair.IsMissingMode}" Margin="0,16,0,0" />
+                            <Border x:Name="ScanResult" Style="{StaticResource PanelBorderStyle}" Margin="0,18,0,0" Padding="14">
+                                    <StackPanel><TextBlock Text="{Binding Repair.ResultText}" Style="{StaticResource MutedTextStyle}" /><TextBlock Foreground="{DynamicResource AccentBrush}" Text="{Binding Repair.SelectionText}"/></StackPanel>
                             </Border>
                         </StackPanel>
                         </ScrollViewer>
                     </TabItem>
                 </TabControl>
-
-                <Border Grid.Row="1" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1">
-                    <Grid Margin="24,0">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse Width="7" Height="7" Fill="{StaticResource AccentBrush}" />
-                            <TextBlock Text="{Binding Task.StatusText}" Margin="8,0,0,0" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding Task.CurrentItem}" Style="{StaticResource MutedTextStyle}" Margin="12,0,0,0" TextTrimming="CharacterEllipsis" MaxWidth="360" />
+                <Border Grid.Row="1" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1" Padding="14,10">
+                    <DockPanel LastChildFill="True">
+                        <Button DockPanel.Dock="Left" Content="任务与日志" ToolTip="展开或收起（Ctrl+L）" x:Name="ToggleDetails" Click="TogglePanel" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0"/>
+                        <Button DockPanel.Dock="Right" Content="停止" Style="{StaticResource DangerButtonStyle}" Command="{Binding StopCommand}" Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="6,0,0,0"/>
+                        <StackPanel x:Name="DownloadActions" DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartCommand}" Content="{Binding StartLabel}" MinWidth="112" helpers:Motion.Ripple="True"/>
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Style="{StaticResource PrimaryButtonStyle}" Command="{Binding StartCommand}" Margin="0,0,10,0" helpers:Motion.Ripple="True">
-                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Margin="0,0,7,0" /><TextBlock Text="开始下载" FontWeight="SemiBold" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" /></StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource DangerButtonStyle}" Command="{Binding StopCommand}" helpers:Motion.Ripple="True">
-                                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE71A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Margin="0,0,7,0" /><TextBlock Text="停止" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" /></StackPanel>
-                            </Button>
+                        <StackPanel x:Name="SettingsActions" DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button Content="恢复默认" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ResetSettingsCommand}" Margin="0,0,8,0"/>
+                            <Button Content="保存设置" ToolTip="Ctrl+S" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding SaveSettingsCommand}"/>
                         </StackPanel>
-                    </Grid>
+                        <WrapPanel x:Name="RepairActions" DockPanel.Dock="Right" VerticalAlignment="Center">
+                                <Button Content="{Binding Repair.ScanButtonText}" Style="{StaticResource PrimaryButtonStyle}" Command="{Binding ScanRepairCommand}" Margin="0,0,10,0" />
+                                <Button Style="{StaticResource SecondaryButtonStyle}" Command="{Binding ViewMissingFilesCommand}" Margin="0,0,10,0" Visibility="{Binding Repair.CanViewMissingFiles, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8A5;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Margin="0,0,7,0" /><TextBlock Text="查看缺失文件" /></StackPanel>
+                                </Button>
+                                <Button Content="{Binding Repair.RepairButtonText}" Style="{StaticResource SecondaryButtonStyle}" Command="{Binding RepairFilesCommand}" />
+                        </WrapPanel>
+                        <Grid Margin="0,0,6,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="StatusLine" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Task.CurrentItem}">
+                                <Run Text="{Binding Task.StatusText}"/>  <Run Text="{Binding Task.CurrentItem}" Foreground="{StaticResource MutedTextBrush}"/>
+                            </TextBlock>
+                            <TextBlock x:Name="SettingsStatus" Text="{Binding Settings.StatusMessage}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding Settings.StatusMessage}"/>
+                        </Grid>
+                    </DockPanel>
                 </Border>
+                <Thumb Grid.Row="2" Cursor="SizeNS" DragDelta="ResizeDetails" ToolTip="拖动调整高度" AutomationProperties.Name="调整任务与日志高度">
+                    <Thumb.Template>
+                        <ControlTemplate TargetType="Thumb">
+                            <Border Background="{DynamicResource BorderBrush}">
+                                <Border Width="50" Height="2" CornerRadius="1" Background="{StaticResource MutedTextBrush}"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Thumb.Template>
+                </Thumb>
 
-                <Grid Grid.Row="2" Margin="20,16,20,18">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="320" /><ColumnDefinition Width="14" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <Border Style="{StaticResource PanelBorderStyle}" Padding="16">
+                <Grid x:Name="Details" Grid.Row="3" Visibility="Collapsed" Margin="12,6,12,10">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="228" /><ColumnDefinition Width="14" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <Border Style="{StaticResource PanelBorderStyle}" Padding="10">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <TextBlock Text="当前任务" FontWeight="SemiBold" />
-                                <Border Grid.Column="1" Background="{StaticResource AccentSoftBrush}" CornerRadius="5" Padding="7,3"><TextBlock Text="{Binding Task.StatusText}" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="SemiBold" /></Border>
+                                <Border Grid.Column="1" Background="{DynamicResource AccentSoftBrush}" CornerRadius="5" Padding="7,3"><TextBlock Text="{Binding Task.StatusText}" Foreground="{DynamicResource AccentBrush}" FontSize="13" FontWeight="SemiBold" /></Border>
                             </Grid>
-                            <TextBlock Grid.Row="1" Text="{Binding Task.Title}" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,0" TextTrimming="CharacterEllipsis" />
-                            <Border Grid.Row="2" Margin="0,10,0,0" Background="{StaticResource AccentSoftBrush}" CornerRadius="5" Padding="8,5" Visibility="{Binding Task.IsIncremental, Converter={StaticResource BooleanToVisibilityConverter}}"><TextBlock Text="{Binding Task.IncrementalText}" Foreground="{StaticResource AccentBrush}" FontSize="11" /></Border>
+                            <TextBlock Grid.Row="1" Text="{Binding Task.Title}" FontSize="15" FontWeight="SemiBold" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                            <Border Grid.Row="2" Margin="0,10,0,0" Background="{DynamicResource AccentSoftBrush}" CornerRadius="5" Padding="8,5" Visibility="{Binding Task.IsIncremental, Converter={StaticResource BooleanToVisibilityConverter}}"><TextBlock Text="{Binding Task.IncrementalText}" Foreground="{DynamicResource AccentBrush}" FontSize="13" /></Border>
                             <StackPanel Grid.Row="3" VerticalAlignment="Bottom">
                                 <ProgressBar Value="{Binding Task.ProgressPercent}" Maximum="100" />
                                 <Grid Margin="0,10,0,0">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Style="{StaticResource MutedTextStyle}"><Run Text="已完成文件 " /><Run Text="{Binding Task.DownloadedFiles}" /></TextBlock>
-                                    <TextBlock Grid.Column="1" Text="{Binding Task.ProgressPercent, StringFormat={}{0:F0}%}" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" />
+                                    <TextBlock Style="{StaticResource MutedTextStyle}"><Run Text="新下载文件 " /><Run Text="{Binding Task.DownloadedFiles}" /></TextBlock>
+                                    <TextBlock Grid.Column="1" Text="{Binding Task.ProgressPercent, StringFormat={}{0:F0}%}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
                                 </Grid>
                             </StackPanel>
                         </Grid>
                     </Border>
-
                     <Border Grid.Column="2" Style="{StaticResource PanelBorderStyle}">
                         <Grid>
-                            <Grid.RowDefinitions><RowDefinition Height="44" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                            <Grid Margin="14,0">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="&#xE7BA;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Foreground="{StaticResource BlueBrush}" Margin="0,0,8,0" /><TextBlock Text="系统日志" FontWeight="SemiBold" /></StackPanel>
-                                <Button Grid.Column="1" Content="&#xE74D;" ToolTip="清空日志" Style="{StaticResource IconButtonStyle}" Width="30" Height="30" MinHeight="30" Command="{Binding ClearLogsCommand}" VerticalAlignment="Center" />
-                            </Grid>
-                            <Border Grid.Row="1" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
-                                <ListBox x:Name="LogList" ItemsSource="{Binding Logs}" Background="Transparent" BorderThickness="0" Padding="10,7" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="False">
+                            <Grid.RowDefinitions><RowDefinition Height="48" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                            <DockPanel Margin="6,4">
+                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                    <Button Content="复制" ToolTip="复制筛选结果" Style="{StaticResource SecondaryButtonStyle}" Padding="6,2" Click="CopyLogs"/>
+                                    <Button Content="导出" ToolTip="导出筛选结果" Style="{StaticResource SecondaryButtonStyle}" Padding="6,2" Margin="4,0" Click="ExportLogs"/>
+                                    <Button Content="清空" Style="{StaticResource SecondaryButtonStyle}" Padding="6,2" Command="{Binding ClearLogsCommand}"/>
+                                </StackPanel>
+                                <ComboBox x:Name="LevelFilter" Width="96" SelectedIndex="0" Margin="0,0,5,0" SelectionChanged="FilterLevel">
+                                    <ComboBoxItem Content="全部"/><ComboBoxItem Content="信息"/><ComboBoxItem Content="成功"/><ComboBoxItem Content="警告"/><ComboBoxItem Content="错误"/>
+                                </ComboBox>
+                                <TextBox x:Name="SearchLog" Tag="搜索日志" TextChanged="FilterLogs" Margin="0,0,6,0"/>
+                            </DockPanel>
+                            <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0">
+                                <ListBox x:Name="LogList" Background="Transparent" BorderThickness="0" Padding="10,7" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True" ScrollViewer.ScrollChanged="LogScrollChanged">
                                     <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Focusable" Value="False" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Background" Value="Transparent" /><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter /></ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
-                                            <TextBlock Text="{Binding DisplayText, Mode=OneWay}" Margin="3,2" FontFamily="Cascadia Mono, Consolas" FontSize="11">
+                                            <TextBlock Text="{Binding DisplayText, Mode=OneWay}" Margin="3,2" FontFamily="Cascadia Mono, Consolas" FontSize="13" TextWrapping="Wrap">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
                                                         <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding Level}" Value="Success"><Setter Property="Foreground" Value="{StaticResource AccentBrush}" /></DataTrigger>
+                                                            <DataTrigger Binding="{Binding Level}" Value="Success"><Setter Property="Foreground" Value="{DynamicResource AccentBrush}" /></DataTrigger>
                                                             <DataTrigger Binding="{Binding Level}" Value="Warning"><Setter Property="Foreground" Value="{StaticResource WarningBrush}" /></DataTrigger>
                                                             <DataTrigger Binding="{Binding Level}" Value="Error"><Setter Property="Foreground" Value="{StaticResource DangerBrush}" /></DataTrigger>
                                                         </Style.Triggers>
@@ -439,6 +519,10 @@
                         </Grid>
                     </Border>
                 </Grid>
+                <Border x:Name="Toast" Panel.ZIndex="5" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="12" CornerRadius="8" MaxWidth="400" Padding="14,10" BorderThickness="1" Background="{DynamicResource SurfaceRaisedBrush}" MouseLeftButtonDown="Dismiss">
+                    <TextBlock x:Name="ToastText" TextWrapping="Wrap" MaxHeight="85"/>
+                </Border>
             </Grid>
         </Grid>
     </Grid>
